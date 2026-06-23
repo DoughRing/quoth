@@ -60,7 +60,7 @@ Click the **waveform icon** in the menu bar. The menu adapts to your setup — y
 
 | Setting | Options |
 |---------|---------|
-| **Voice** | Popular presets or a custom voice ID |
+| **Voice** | Popular presets, plus any number of named custom voices (a name + voice ID each) |
 | **Model** | v3 · Flash v2.5 · Turbo v2.5 · Multilingual v2 |
 | **Speed** | 0.7× to 1.2× |
 | **Stability** | 0.0 (expressive) to 1.0 (steady) — controls pitch and pacing variation |
@@ -72,7 +72,7 @@ Click the **waveform icon** in the menu bar. The menu adapts to your setup — y
 
 | Setting | Options |
 |---------|---------|
-| **Voice** | 12 curated English voices (American and British) |
+| **Voice Mixer** | Blend the 12 curated English voices (American and British) with one slider each. *Preview* hears the current mix; *Save* applies it. Drag a single voice to 100% for a pure voice, or mix several (e.g. 70% Eric · 30% Heart). |
 | **Speed** | 0.5× to 2× |
 
 ### Playback settings
@@ -105,7 +105,7 @@ To offload to an [Ollama](https://ollama.com) server instead (e.g. a workstation
 | Josh | Young, deep |
 | Sam | Raspy |
 
-You can also enter any voice ID from the [ElevenLabs Voice Library](https://elevenlabs.io/voice-library) via **Voice → Custom voice ID…** in the menu.
+You can also add any voice from the [ElevenLabs Voice Library](https://elevenlabs.io/voice-library) via **Voice → Add Custom Voice…** — give it a name and paste its voice ID. Added voices are saved and appear in the **Voice** menu alongside the presets; remove them under **Voice → Remove Custom Voice**.
 
 ### Kokoro voices
 
@@ -123,6 +123,8 @@ You can also enter any voice ID from the [ElevenLabs Voice Library](https://elev
 | Michael | Warm |
 | Emma | British, warm |
 | George | British, deep |
+
+Open **Voice → Voice Mixer…** to blend any of these: each voice gets a 0–100% slider, and Quoth speaks a normalized weighted sum of their style packs. A single voice at 100% is saved as a plain preset, so nothing changes if you don't open the mixer.
 
 ## Uninstall
 

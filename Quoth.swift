@@ -953,7 +953,13 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         // ── Local (Kokoro) section ──
         if showLocal {
             if showHeaders { menu.addItem(hintItem("Local (Kokoro)")) }
-            menu.addItem(submenuItem("Voice", items: buildLocalVoiceItems()))
+            // The mixer sets any single voice (a slider at 100%) or a blend, so
+            // it replaces the per-voice picker entirely for Kokoro.
+            menu.addItem(hintItem("Voice: \(localVoiceLabel())"))
+            let mixItem = NSMenuItem(title: "Voice Mixer\u{2026}",
+                                     action: #selector(openVoiceMixer), keyEquivalent: "")
+            mixItem.target = self
+            menu.addItem(mixItem)
             menu.addItem(submenuItem("Speed", items: buildLocalSpeedItems()))
             menu.addItem(.separator())
         }
@@ -1069,20 +1075,12 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }
     }
 
-    private func buildLocalVoiceItems() -> [NSMenuItem] {
-        var items = kokoroVoices.map { v in
-            item(v.name, #selector(pickLocalVoice(_:)), repr: v.id, on: v.id == config.localVoice)
-        }
-        // A blend (e.g. "am_eric:0.7,af_heart:0.3") isn't any single preset —
-        // show it as the active selection and let a click reopen the mixer.
-        if isBlendSpec(config.localVoice) {
-            items.append(.separator())
-            items.append(item("Mix: \(blendSummary(config.localVoice))",
-                              #selector(openVoiceMixer), repr: "", on: true))
-        }
-        items.append(.separator())
-        items.append(item("Voice Mixer\u{2026}", #selector(openVoiceMixer), repr: "", on: false))
-        return items
+    // Friendly current-voice label for the menu: a single voice's short name
+    // ("Eric") or a blend summary ("Eric 70% · Heart 30%").
+    private func localVoiceLabel() -> String {
+        isBlendSpec(config.localVoice)
+            ? blendSummary(config.localVoice)
+            : kokoroShortName(config.localVoice)
     }
 
     private func buildModelItems() -> [NSMenuItem] {
@@ -1323,14 +1321,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         scheduleRespeak()
     }
 
-    @objc private func pickLocalVoice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        config.localVoice = id
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
     @objc private func openVoiceMixer() {
         // Pre-fill sliders from the current voice/blend.
         var initial: [String: Double] = [:]
@@ -1341,7 +1331,8 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             initial: initial,
             onPreview: { [weak self] spec in
                 self?.runSpeak(
-                    withText: "The quick brown fox jumps over the lazy dog.",
+                    withText: "The quick brown fox jumps over the lazy dog. "
+                        + "How does this blend sound to you?",
                     extraEnv: ["TTS_BACKEND": "local",
                                "LOCAL_VOICE": spec,
                                "LLM_CLEANUP": "off",

@@ -10,7 +10,7 @@
   - A persistent daemon (`llm_server.py`) keeps the model warm for ~1s responses; the settings app starts it in managed mode while the toggle is on.
   - **Fail-safe:** on any model error, timeout, refusal, or implausible length change, the original normalized text is spoken instead — audio always plays.
 - **Named custom voices** — add, select, and remove multiple custom ElevenLabs voices (a name + voice ID each) right from the **Voice** menu, persisted to `~/.config/quoth/custom_voices.json` (replaces the single overwritable slot). *Ported from upstream Speak11 PR #5 by @iOSonntag.*
-- **Voice Mixer** — blend the local Kokoro voices with a slider per voice (**Voice → Voice Mixer…**). *Preview* speaks a sample with the current mix; *Save* stores it as a normalized blend spec (e.g. `am_eric:0.70,af_heart:0.30`) in `LOCAL_VOICE`. The TTS daemon loads each voice's style pack and returns the weighted sum, so a single setting can sit between any two (or more) voices. A single voice at 100% saves as a plain preset, so nothing changes for users who don't open the mixer.
+- **Voice Mixer** — blend the local Kokoro voices with a slider per voice (**Voice Mixer…** in the menu). *Preview* speaks a sample with the current mix; *Save* stores it as a normalized blend spec (e.g. `am_eric:0.70,af_heart:0.30`) in `LOCAL_VOICE`. The TTS daemon loads each voice's style pack and returns the weighted sum, so a single setting can sit between any two (or more) voices. Because the mixer can also set a pure voice (one slider at 100%, saved as a plain preset), it **replaces the per-voice picker** for Kokoro — the menu shows the current voice and a single Voice Mixer entry.
 
 ### Bug fixes
 
