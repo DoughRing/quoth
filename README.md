@@ -25,17 +25,19 @@
 
 ## Installation
 
-1. [Download the latest release](../../releases/latest/download/speak11.zip) and unzip it
-2. Double-click **`install.command`**
-3. Click **Continue**, then choose your backend: **ElevenLabs Only**, **Both** (recommended), or **Local Only** (Apple Silicon only)
-4. Paste your API key if prompted
-5. Click **Install** when prompted about the settings app — this adds the menu bar icon and registers `⌥⇧/` as a global hotkey
+1. **[Download the latest release](../../releases/latest/download/speak11.dmg)** (a DMG — a few hundred KB).
+2. Open it and **drag Speak11 to Applications**.
+3. The first time, **right-click Speak11 → Open** and click **Open** (it's self-signed rather than App-Store signed, so macOS asks once).
+4. The **waveform icon** appears in your menu bar. On first launch macOS asks for **Accessibility** permission — click **Allow** so the `⌥⇧/` hotkey works.
+5. Click the icon → paste your ElevenLabs **API Key** for cloud TTS, or open the **Backend** submenu and switch to **Local** to set up free offline TTS.
 
-Choosing **Both** or **Local Only** on Apple Silicon installs mlx-audio + Kokoro for free offline TTS.
+The download is tiny because local TTS and AI cleanup are **opt-in** — the first time you enable each, the app downloads only what it needs: the **Kokoro** voice model (~350 MB) for local TTS, and a local **LLM** (~2.8 GB) only if you turn on **AI Cleanup**. Cloud (ElevenLabs) needs no download.
 
 > **Getting your API key:** sign in at [elevenlabs.io](https://elevenlabs.io) → click your profile icon → **Profile + API Key** → create or copy a key. The key needs the **Text-to-Speech** and **User Read** permissions enabled (User Read lets the menu bar show your remaining credits).
 
-> **Local TTS note:** if no Python 3.10+ is found on your system, a standalone Python (~17 MB) is downloaded automatically. The Kokoro voice model (~350 MB) is also downloaded during installation.
+> **Local TTS note:** Apple Silicon only. If no Python 3.10–3.12 is found, a standalone Python is downloaded automatically.
+
+> **Build from source:** clone the repo and run `bash build-dmg.sh` (needs Xcode Command Line Tools) to produce the DMG yourself.
 
 ### First use
 

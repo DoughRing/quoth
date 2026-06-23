@@ -6698,6 +6698,12 @@ check "tts: Kokoro SineGen broadcast-crash fix present" "yes" \
     "$(grep -q '_speak11_len_fix' "$SCRIPT_DIR/tts_server.py" && echo yes || echo no)"
 check "ui: menu has a Stop Speaking item" "yes" \
     "$(grep -q 'Stop Speaking' "$SETTINGS_SWIFT" && grep -q 'stopSpeakingFromMenu' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "dist: build-dmg.sh builds a signed DMG" "yes" \
+    "$(grep -q 'hdiutil create' "$SCRIPT_DIR/build-dmg.sh" && grep -q 'codesign' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "dist: app self-deploys bundled scripts on first run" "yes" \
+    "$(grep -q 'deployBundledScripts' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "dist: AI cleanup model prefetch is opt-in" "yes" \
+    "$(grep -q 'SPEAK11_PREFETCH_LLM' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
 check "install: resets Accessibility on (re)install" "yes" \
     "$(grep -q 'tccutil reset Accessibility com.speak11.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: names the AI cleanup model download" "yes" \

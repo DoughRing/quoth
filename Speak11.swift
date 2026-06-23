@@ -268,6 +268,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         statusItem.button?.image = NSImage(
             systemSymbolName: "waveform", accessibilityDescription: "Speak11")
         appDelegateRef = self
+        deployBundledScripts()
         installHotkey()
         rebuildMenu()
         if !AXIsProcessTrusted() {
@@ -282,6 +283,42 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         killCurrentProcess()
         stopTTSDaemon()
         stopLLMDaemon()
+    }
+
+    // On first launch (and after an app update) copy the bundled helper scripts
+    // into ~/.local/bin — replacing what install.command used to do, so the DMG
+    // app is fully self-contained (no separate installer, no on-device compile).
+    private func deployBundledScripts() {
+        guard let res = Bundle.main.resourcePath else { return }
+        let binDir = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin")
+        let version = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "dev"
+        let stamp = (binDir as NSString).appendingPathComponent(".bundle-version")
+        let speakSh = (binDir as NSString).appendingPathComponent("speak.sh")
+        let current = (try? String(contentsOfFile: stamp, encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Redeploy when the version changed or the scripts are missing.
+        guard current != version || !FileManager.default.fileExists(atPath: speakSh) else { return }
+
+        try? FileManager.default.createDirectory(
+            atPath: binDir, withIntermediateDirectories: true, attributes: nil)
+        let scripts = ["speak.sh", "normalize.py", "tts_server.py", "llm_clean.py",
+                       "llm_server.py", "install-local.sh", "speak11-audio"]
+        for name in scripts {
+            let src = (res as NSString).appendingPathComponent(name)
+            let dst = (binDir as NSString).appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: src) else { continue }
+            try? FileManager.default.removeItem(atPath: dst)
+            try? FileManager.default.copyItem(atPath: src, toPath: dst)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: dst)
+        }
+        try? version.write(toFile: stamp, atomically: true, encoding: .utf8)
+
+        // Seed a default (cloud-first) config so the app works before the user
+        // opts into local TTS.  Local TTS / AI cleanup download on demand.
+        if !FileManager.default.fileExists(atPath: configPath) {
+            Config().save()
+        }
     }
 
     // Re-read config every time the menu opens so we pick up changes from

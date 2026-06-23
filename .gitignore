@@ -9,8 +9,9 @@
 .build/
 .swiftpm/
 
-# App bundles and CLI tools (built during install, not tracked)
+# App bundles, DMGs, and CLI tools (built locally, not tracked)
 *.app
+*.dmg
 speak11-audio
 
 # Python
