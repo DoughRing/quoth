@@ -174,6 +174,28 @@ else
     echo "Kokoro model already cached."
 fi
 
+# ── Download AI cleanup model (real install only) ────────────────
+# Pre-fetch the LLM so the first AI-Cleanup use is instant and offline-capable,
+# mirroring the Kokoro pre-download above.  Gated to the real install dir so the
+# test suite's dev venv (a different VENV_DIR) does not pull a multi-GB model.
+if [ "$VENV_DIR" = "$HOME/.local/share/speak11/venv" ]; then
+    LLM_MODEL_ID="${LLM_MODEL:-mlx-community/gemma-3-4b-it-qat-4bit}"
+    if ! "$VENV_DIR/bin/python3" -c "from huggingface_hub import try_to_load_from_cache; assert try_to_load_from_cache('$LLM_MODEL_ID', 'config.json') is not None" 2>/dev/null; then
+        echo "Downloading AI cleanup model ($LLM_MODEL_ID, ~2.8 GB)…"
+        set +e
+        "$VENV_DIR/bin/python3" -c "from huggingface_hub import snapshot_download; snapshot_download('$LLM_MODEL_ID')" 2>&1
+        llm_dl_exit=$?
+        set -e
+        if [ $llm_dl_exit -ne 0 ]; then
+            echo "Warning: AI cleanup model download failed. It will download on first use." >&2
+        else
+            echo "AI cleanup model downloaded."
+        fi
+    else
+        echo "AI cleanup model already cached."
+    fi
+fi
+
 # ── Update config (skip for dev/test venvs) ──────────────────────
 if [ "$VENV_DIR" = "$HOME/.local/share/speak11/venv" ]; then
     _CONFIG="$HOME/.config/speak11/config"

@@ -6685,6 +6685,7 @@ check "llm: install.command deploys llm_server.py" "yes" "$(grep -q 'llm_server.
 check "llm: install.command config has LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANUP="off"' "$INSTALL_CMD" && echo yes || echo no)"
 check "llm: install-local.sh installs mlx-lm" "yes" "$(grep -q 'install mlx-lm' "$INSTALL_LOCAL" && echo yes || echo no)"
 check "llm: install-local.sh caps python below 3.13" "yes" "$(grep -q 'sys.version_info\[:2\] < (3,13)' "$INSTALL_LOCAL" && echo yes || echo no)"
+check "llm: install-local.sh pre-downloads the model" "yes" "$(grep -q 'AI cleanup model' "$INSTALL_LOCAL" && grep -q 'snapshot_download' "$INSTALL_LOCAL" && echo yes || echo no)"
 
 # ── Summary ──────────────────────────────────────────────────────
 
