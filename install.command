@@ -91,7 +91,7 @@ unspin() {
 }
 
 # ── Welcome ───────────────────────────────────────────────────────
-result=$(osascript -e 'button returned of (display dialog "Welcome to Speak11!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Optionally install local TTS for free offline use (Apple Silicon)" with title "Speak11" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
+result=$(osascript -e 'button returned of (display dialog "Welcome to Speak11!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Optionally install local TTS + a local AI cleanup model for natural offline speech (Apple Silicon, ~3 GB download)" with title "Speak11" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
 [ "$result" = "Quit" ] && exit 0
 _focus_terminal
 
@@ -237,7 +237,7 @@ fi
 
 # ── Install mlx-audio (Both or Local Only on Apple Silicon) ──────
 if $IS_ARM64 && [ "$BACKEND_CHOICE" != "ElevenLabs Only" ]; then
-    spin "Installing mlx-audio and downloading Kokoro model…"
+    spin "Installing local TTS + AI cleanup model — downloads ~3 GB (Kokoro voice + AI model), may take a few minutes…"
     if bash "$SCRIPT_DIR/install-local.sh" >> "$_LOG_FILE" 2>&1; then
         mlx_ok=0
     else
@@ -245,7 +245,7 @@ if $IS_ARM64 && [ "$BACKEND_CHOICE" != "ElevenLabs Only" ]; then
     fi
     unspin
     if [ $mlx_ok -eq 0 ]; then
-        step "mlx-audio installed"
+        step "Local TTS + AI cleanup model installed"
     else
         printf '  \033[31m✗\033[0m  mlx-audio installation failed\n'
         _mlx_err=$(grep -iE '(^ERROR|^fatal|exception|failed|not found|no matching)' "$_LOG_FILE" \
@@ -691,15 +691,22 @@ SWIFT_END
             _focus_terminal
         fi
 
+        # Ad-hoc signing changes the app's code hash on every rebuild, which
+        # silently invalidates its Accessibility grant (System Settings still
+        # shows it enabled, but the ⌥⇧/ hotkey stops working).  Reset the grant
+        # so the freshly-built app re-prompts and binds to its new identity.
+        tccutil reset Accessibility com.speak11.app >/dev/null 2>&1 || true
+        step "Accessibility reset — grant again when prompted"
+
         open "$APP_BUNDLE" || true
     fi
 fi
 
 # ── Done ──────────────────────────────────────────────────────────
 if [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -eq 0 ]; then
-    _DONE_MSG="Speak11 is installed!\n\n⌥⇧/ (Option + Shift + /) speaks your selection anywhere — including Electron apps like Beeper, Slack, and VS Code.\n\nThe ⊶ icon in your menu bar lets you change voice, model, and speed.\n\nFirst use: open the menu bar icon and grant Accessibility access when prompted."
+    _DONE_MSG="Speak11 is installed!\n\n⌥⇧/ (Option + Shift + /) speaks your selection anywhere — including Electron apps like Beeper, Slack, and VS Code.\n\nThe ⊶ icon in your menu bar lets you change voice, model, and speed.\n\nFirst use (and after any reinstall): grant Accessibility access when Speak11 prompts — or enable it in System Settings → Privacy & Security → Accessibility — so the ⌥⇧/ hotkey works."
     if [ "${mlx_ok:-1}" -eq 0 ]; then
-        _DONE_MSG="$_DONE_MSG\n\nLocal TTS is ready — the Kokoro voice model has been downloaded."
+        _DONE_MSG="$_DONE_MSG\n\nLocal TTS is ready — the Kokoro voice and AI cleanup models have been downloaded.\n\nTurn on AI Cleanup anytime from the menu bar for more natural speech."
     fi
     osascript -e "display dialog \"$_DONE_MSG\" with title \"Speak11\" buttons {\"Done\"} default button \"Done\" with icon note" 2>/dev/null || true
 elif [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -ne 0 ]; then

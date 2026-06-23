@@ -357,7 +357,7 @@ check "config write is not nested inside settings if block" \
 # Bug B: Done dialog must condition the "model downloaded" message on mlx_ok.
 # Check that mlx_ok appears within 3 lines before the "Kokoro voice model" line.
 check "done dialog conditions model message on mlx_ok" \
-    "yes" "$(grep -B3 'Kokoro voice model' "$SCRIPT_DIR/install.command" | grep -q 'mlx_ok' && echo "yes" || echo "no")"
+    "yes" "$(grep -B3 'Kokoro voice' "$SCRIPT_DIR/install.command" | grep -q 'mlx_ok' && echo "yes" || echo "no")"
 
 # ── 9. uninstall.command syntax ──────────────────────────────
 
@@ -6686,6 +6686,16 @@ check "llm: install.command config has LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANU
 check "llm: install-local.sh installs mlx-lm" "yes" "$(grep -q 'install mlx-lm' "$INSTALL_LOCAL" && echo yes || echo no)"
 check "llm: install-local.sh caps python below 3.13" "yes" "$(grep -q 'sys.version_info\[:2\] < (3,13)' "$INSTALL_LOCAL" && echo yes || echo no)"
 check "llm: install-local.sh pre-downloads the model" "yes" "$(grep -q 'AI cleanup model' "$INSTALL_LOCAL" && grep -q 'snapshot_download' "$INSTALL_LOCAL" && echo yes || echo no)"
+
+# ── Hotkey + UI fixes ────────────────────────────────────────────
+section "hotkey and ui"
+
+check "ui: local speeds include 1.1x" "yes" \
+    "$(grep -A1 'localSpeedSteps' "$SETTINGS_SWIFT" | grep -q '1.1×' && echo yes || echo no)"
+check "install: resets Accessibility on (re)install" "yes" \
+    "$(grep -q 'tccutil reset Accessibility com.speak11.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install: names the AI cleanup model download" "yes" \
+    "$(grep -q 'AI cleanup model' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 
 # ── Summary ──────────────────────────────────────────────────────
 
