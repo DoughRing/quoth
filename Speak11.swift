@@ -141,7 +141,7 @@ private let elSpeedSteps: [(label: String, value: Double)] = [
 
 // Kokoro accepts a wider speed range
 private let localSpeedSteps: [(label: String, value: Double)] = [
-    ("0.5×", 0.5), ("0.75×", 0.75), ("1×", 1.0), ("1.1×", 1.1), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0),
+    ("0.5×", 0.5), ("0.75×", 0.75), ("0.9×", 0.9), ("1×", 1.0), ("1.1×", 1.1), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0),
 ]
 
 private let stabilitySteps: [(label: String, value: Double)] = [

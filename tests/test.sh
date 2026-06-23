@@ -6692,6 +6692,8 @@ section "hotkey and ui"
 
 check "ui: local speeds include 1.1x" "yes" \
     "$(grep -A1 'localSpeedSteps' "$SETTINGS_SWIFT" | grep -q '1.1×' && echo yes || echo no)"
+check "ui: local speeds include 0.9x" "yes" \
+    "$(grep -A1 'localSpeedSteps' "$SETTINGS_SWIFT" | grep -q '0.9×' && echo yes || echo no)"
 check "install: resets Accessibility on (re)install" "yes" \
     "$(grep -q 'tccutil reset Accessibility com.speak11.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: names the AI cleanup model download" "yes" \
