@@ -128,20 +128,31 @@ Open **Voice → Voice Mixer…** to blend any of these: each voice gets a 0–1
 
 ## Uninstall
 
-Double-click **`uninstall.command`** — it removes everything including the Accessibility permission, login item, API key, and app bundle.
+1. Quit Quoth (menu bar icon → **Quit**), then drag **Quoth.app** from your Applications folder to the Trash.
+2. To also remove its helper scripts, settings, the local Python environment, the stored API key, and the Accessibility grant, paste this into Terminal:
+
+   ```bash
+   rm -rf ~/.local/bin/{speak.sh,normalize.py,tts_server.py,llm_clean.py,llm_server.py,install-local.sh,quoth-audio,.bundle-version} \
+          ~/.config/quoth ~/.local/share/quoth
+   security delete-generic-password -a quoth -s quoth-api-key 2>/dev/null
+   tccutil reset Accessibility com.quoth.app
+   ```
+
+> The Kokoro and AI-cleanup models live in the shared Hugging Face cache (`~/.cache/huggingface`) and are left in place — delete them there if nothing else uses them.
+>
+> If you built from source, the repo's **`uninstall.command`** does all of the above for you.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
 | `⌥⇧/` does nothing | Grant Accessibility permission when prompted, or check System Settings → Privacy & Security → Accessibility |
-| Waveform icon not in menu bar | Open `~/Applications/Quoth.app` manually, or re-run `install.command` |
-| HTTP 401 | API key is wrong or expired — run `install.command` again |
+| Waveform icon not in menu bar | Open **Quoth** from your Applications folder (or Launchpad). If it still doesn't appear, re-download the DMG and replace the app |
+| HTTP 401 | API key is wrong or expired — click the menu bar icon → **API Key…** and paste a new one |
 | HTTP 429 | Monthly character quota exceeded — if both backends are installed, the app automatically falls back to local TTS. On Apple Silicon with ElevenLabs only, it will offer to install local TTS as a free alternative |
-| "python3 not found" | Run `xcode-select --install` in Terminal |
-| Settings app fails to compile | Check `~/.local/share/quoth/install.log` for the error. Usually fixed by updating Command Line Tools: `sudo rm -rf /Library/Developer/CommandLineTools && xcode-select --install` |
+| Local TTS won't start | The first time you switch to **Local**, Quoth sets up a Python environment automatically (downloading a standalone Python if none is found). If it fails, check `~/.local/share/quoth/tts.log` |
 | Local TTS is slow | Check `~/.local/share/quoth/tts.log` for errors. The TTS daemon keeps the model loaded and warmed up in memory so requests are near-instant |
-| Audio playback issues | Set `QUOTH_NO_QUEUE_PLAYER=1` to fall back to afplay (slower but simpler). If that fixes it, the issue is with the audio queue player — re-run `install.command` to rebuild it |
+| Audio playback issues | Set `QUOTH_NO_QUEUE_PLAYER=1` to fall back to afplay (slower but simpler) |
 
 ## Cost
 
@@ -240,26 +251,17 @@ Electron apps intercept keyboard shortcuts before macOS Services sees them. The 
 
 The settings app simulates `⌘C` via CGEvent to copy the current selection before calling the TTS script, so the hotkey works everywhere — including apps that don't support macOS Services.
 
-### Optional: Services shortcut
-
-The installer also creates a macOS Services action you can bind to any shortcut. This is optional — `⌥⇧/` already works everywhere — but useful if you prefer a different key combination.
-
-1. System Settings → **Keyboard → Keyboard Shortcuts → Services → Text**
-2. Find **Speak Selection** and assign a shortcut — e.g. `⌃⌥S`
-
-> **Speak Selection** not in the list? Log out and back in, or trigger via right-click → **Services**.
-
 ### TTS daemon
 
 Local TTS uses a persistent daemon (`tts_server.py`) that keeps the Kokoro model loaded in memory. When the menu bar app is running, it manages the daemon directly -- the daemon stays alive as long as the app is open. If you run `speak.sh` from the terminal without the app, the daemon starts on first request and shuts down after 5 minutes of inactivity.
 
-Logs are written to `~/.local/share/quoth/tts.log`. Installer errors (pip, swiftc) go to `~/.local/share/quoth/install.log`.
+Logs are written to `~/.local/share/quoth/tts.log` (and `llm.log` when AI Cleanup is on).
 
 ### Updating
 
-Re-run `install.command` to update the scripts and app to the latest version.
+[Download the latest DMG](../../releases/latest/download/quoth.dmg) and drag the new **Quoth.app** into Applications, replacing the old one. On the next launch the app redeploys its bundled helper scripts automatically (it tracks the bundle version), so the scripts in `~/.local/bin` stay in sync.
 
-To update your API key, run `install.command` again — or update it directly:
+To change your API key, click the menu bar icon → **API Key…**. Or set it directly via Keychain:
 
 ```bash
 security add-generic-password \
