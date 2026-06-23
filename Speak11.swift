@@ -629,6 +629,21 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         DispatchQueue.main.async { self.setSpeaking(false) }
     }
 
+    @objc private func stopSpeakingFromMenu() {
+        stopSpeaking()
+    }
+
+    // Enable the "Stop Speaking" menu item only while audio is actually playing.
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(stopSpeakingFromMenu) {
+            speakLock.lock()
+            let speaking = isSpeakingFlag
+            speakLock.unlock()
+            return speaking
+        }
+        return true
+    }
+
     func calculateRemainingText() -> String? {
         let tmpDir = NSTemporaryDirectory()
         let textPath = (tmpDir as NSString).appendingPathComponent("speak11_text")
@@ -772,6 +787,16 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private func rebuildMenu() {
         let menu = NSMenu()
         menu.delegate = self
+
+        // Stop — cut off the current reading.  Enabled only while speaking
+        // (see validateMenuItem); ⌥⇧/ still toggles stop as well.
+        let stopItem = NSMenuItem(
+            title:  "Stop Speaking",
+            action: #selector(stopSpeakingFromMenu),
+            keyEquivalent: "")
+        stopItem.target = self
+        menu.addItem(stopItem)
+        menu.addItem(.separator())
 
         // Backend submenu — always visible so users can discover and switch
         menu.addItem(submenuItem("Backend", items: buildBackendItems()))
