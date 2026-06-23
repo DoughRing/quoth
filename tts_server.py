@@ -91,12 +91,58 @@ def _patch_kokoro():
         log(f"Kokoro patch skipped (non-fatal): {e}")
 
 
+def _patch_voice_blend():
+    """Extend Kokoro voice loading to support WEIGHTED blends: a spec like
+    "am_eric:0.6,bf_lily:0.4" loads each voice's style pack and returns the
+    normalized weighted sum.  mlx-audio only averages equally; this adds weights
+    for Quoth's voice mixer.  Plain names and equal "a,b" specs are unaffected."""
+    try:
+        from mlx_audio.tts.models.kokoro.pipeline import KokoroPipeline
+
+        if getattr(KokoroPipeline, "_quoth_blend", False):
+            return
+
+        def load_voice(self, voice, delimiter=","):
+            voice = str(voice)
+            if voice in self.voices:
+                return self.voices[voice]
+            names, weights = [], []
+            for part in voice.split(delimiter):
+                part = part.strip()
+                if ":" in part:
+                    name, _, w = part.rpartition(":")
+                    try:
+                        weights.append(float(w))
+                        names.append(name.strip())
+                        continue
+                    except ValueError:
+                        pass
+                names.append(part)
+                weights.append(1.0)
+            packs = [self.load_single_voice(n) for n in names]
+            if len(packs) == 1:
+                return packs[0]
+            total = sum(weights) or float(len(weights))
+            blended = packs[0] * (weights[0] / total)
+            for i in range(1, len(packs)):
+                blended = blended + packs[i] * (weights[i] / total)
+            self.voices[voice] = blended
+            return blended
+
+        KokoroPipeline.load_voice = load_voice
+        KokoroPipeline._quoth_blend = True
+        log("applied Kokoro weighted-voice-blend patch")
+    except Exception as e:  # noqa: BLE001 — patch is best-effort
+        log(f"voice-blend patch skipped (non-fatal): {e}")
+
+
 def load_tts_model():
     """Load Kokoro model into memory."""
     global model
     from mlx_audio.tts.utils import load_model
 
     _patch_kokoro()
+    _patch_voice_blend()
     log("loading model mlx-community/Kokoro-82M-bf16")
     model = load_model("mlx-community/Kokoro-82M-bf16")
     log("model loaded")

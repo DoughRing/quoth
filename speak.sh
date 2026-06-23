@@ -76,8 +76,15 @@ fi
 
 # ── Toggle: stop playback if already running ───────────────────────
 PID_FILE="${TMPDIR:-/tmp}/quoth_tts.pid"
-TEXT_FILE="${TMPDIR:-/tmp}/quoth_text"
-STATUS_FILE="${TMPDIR:-/tmp}/quoth_status"
+# Voice Mixer previews speak a throwaway sample; keep them off the real resume
+# state so a later position-aware respeak doesn't resume the preview sentence.
+if [ -n "${QUOTH_PREVIEW:-}" ]; then
+    TEXT_FILE="${TMPDIR:-/tmp}/quoth_preview_text"
+    STATUS_FILE="${TMPDIR:-/tmp}/quoth_preview_status"
+else
+    TEXT_FILE="${TMPDIR:-/tmp}/quoth_text"
+    STATUS_FILE="${TMPDIR:-/tmp}/quoth_status"
+fi
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null)
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then

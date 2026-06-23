@@ -6719,6 +6719,28 @@ check "install: signs with a stable self-signed identity" "yes" \
 check "install: Accessibility reset is conditional on cert creation" "yes" \
     "$(grep -q '_cert_created' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 
+section "voice mixer"
+
+check "mixer: daemon has weighted-blend patch" "yes" \
+    "$(grep -q '_patch_voice_blend' "$SCRIPT_DIR/tts_server.py" && echo yes || echo no)"
+check "mixer: blend patch applied at model load" "yes" \
+    "$(grep -A8 'def load_tts_model' "$SCRIPT_DIR/tts_server.py" | grep -q '_patch_voice_blend()' && echo yes || echo no)"
+check "mixer: Swift has the Voice Mixer panel" "yes" \
+    "$(grep -q 'class VoiceMixerController' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "mixer: menu opens the mixer" "yes" \
+    "$(grep -q 'Voice Mixer' "$SETTINGS_SWIFT" && grep -q 'openVoiceMixer' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "mixer: blend spec parse/summary helpers present" "yes" \
+    "$(grep -q 'func parseBlendSpec' "$SETTINGS_SWIFT" && grep -q 'func blendSummary' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "mixer: preview drives local backend with cleanup off" "yes" \
+    "$(grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"TTS_BACKEND": "local"' \
+       && grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"LLM_CLEANUP": "off"' && echo yes || echo no)"
+check "mixer: runSpeak accepts an env override" "yes" \
+    "$(grep -q 'runSpeak(withText.*extraEnv' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "mixer: speak.sh honors a LOCAL_VOICE blend override" "yes" \
+    "$(grep -q '_ENV_LOCAL_VOICE' "$SCRIPT_DIR/speak.sh" && echo yes || echo no)"
+check "mixer: preview keeps off the real resume state" "yes" \
+    "$(grep -q 'QUOTH_PREVIEW' "$SCRIPT_DIR/speak.sh" && grep -q 'quoth_preview_text' "$SCRIPT_DIR/speak.sh" && echo yes || echo no)"
+
 # ── Summary ──────────────────────────────────────────────────────
 
 printf "\n────────────────────────────────────────────\n"

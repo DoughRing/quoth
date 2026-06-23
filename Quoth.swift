@@ -171,6 +171,45 @@ private let kokoroVoices: [(name: String, id: String)] = [
     ("George — British, deep", "bm_george"),
 ]
 
+// ── Kokoro voice-blend helpers ──
+// A blend spec is "id:weight,id:weight" (the daemon normalizes the weights to a
+// weighted sum of style packs). A plain single id like "bf_lily" is not a blend.
+private func isBlendSpec(_ s: String) -> Bool { s.contains(",") || s.contains(":") }
+
+private func kokoroShortName(_ id: String) -> String {
+    if let full = kokoroVoices.first(where: { $0.id == id })?.name {
+        return full.components(separatedBy: " \u{2014} ").first ?? full
+    }
+    return id
+}
+
+// Parse a blend spec into normalized (id, fraction) pairs summing to ~1.
+private func parseBlendSpec(_ spec: String) -> [(id: String, frac: Double)] {
+    var raw: [(String, Double)] = []
+    for p in spec.split(separator: ",") {
+        let seg = p.trimmingCharacters(in: .whitespaces)
+        guard !seg.isEmpty else { continue }
+        if let colon = seg.lastIndex(of: ":") {
+            let name = String(seg[..<colon]).trimmingCharacters(in: .whitespaces)
+            let w = Double(seg[seg.index(after: colon)...]) ?? 1.0
+            raw.append((name, w))
+        } else {
+            raw.append((seg, 1.0))
+        }
+    }
+    let total = raw.reduce(0) { $0 + $1.1 }
+    guard total > 0 else { return [] }
+    return raw.map { (id: $0.0, frac: $0.1 / total) }
+}
+
+// Human-readable summary, e.g. "Eric 70% · Heart 30%".
+private func blendSummary(_ spec: String) -> String {
+    let parts = parseBlendSpec(spec)
+    if parts.isEmpty { return spec }
+    return parts.map { "\(kokoroShortName($0.id)) \(Int(($0.frac * 100).rounded()))%" }
+        .joined(separator: " \u{00B7} ")
+}
+
 private let knownModels: [(name: String, id: String)] = [
     ("v3 — best quality",         "eleven_v3"),
     ("Flash v2.5 — fastest",      "eleven_flash_v2_5"),
@@ -306,6 +345,9 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
     // LLM cleanup daemon process (managed mode — started by this app)
     private var llmDaemonProcess: Process?
+
+    // Voice Mixer panel (retained while open)
+    private var mixerController: VoiceMixerController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -494,7 +536,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
     // MARK: - Speak process management
 
-    func runSpeak(withText text: String? = nil) {
+    func runSpeak(withText text: String? = nil, extraEnv: [String: String] = [:]) {
         // In-process mute check via CoreAudio (microseconds, no fork).
         if isOutputMuted() {
             let alert = NSAlert()
@@ -521,8 +563,9 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/bin/bash")
             task.arguments    = [speakPath]
-            task.environment  = ProcessInfo.processInfo.environment.merging(
-                ["QUOTH_MUTE_CHECKED": "1", "LC_CTYPE": "UTF-8"]) { _, new in new }
+            task.environment  = ProcessInfo.processInfo.environment
+                .merging(["QUOTH_MUTE_CHECKED": "1", "LC_CTYPE": "UTF-8"]) { _, new in new }
+                .merging(extraEnv) { _, new in new }
 
             if let text = text {
                 let pipe = Pipe()
@@ -1027,9 +1070,19 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     }
 
     private func buildLocalVoiceItems() -> [NSMenuItem] {
-        kokoroVoices.map { v in
+        var items = kokoroVoices.map { v in
             item(v.name, #selector(pickLocalVoice(_:)), repr: v.id, on: v.id == config.localVoice)
         }
+        // A blend (e.g. "am_eric:0.7,af_heart:0.3") isn't any single preset —
+        // show it as the active selection and let a click reopen the mixer.
+        if isBlendSpec(config.localVoice) {
+            items.append(.separator())
+            items.append(item("Mix: \(blendSummary(config.localVoice))",
+                              #selector(openVoiceMixer), repr: "", on: true))
+        }
+        items.append(.separator())
+        items.append(item("Voice Mixer\u{2026}", #selector(openVoiceMixer), repr: "", on: false))
+        return items
     }
 
     private func buildModelItems() -> [NSMenuItem] {
@@ -1276,6 +1329,40 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         config.save()
         rebuildMenu()
         scheduleRespeak()
+    }
+
+    @objc private func openVoiceMixer() {
+        // Pre-fill sliders from the current voice/blend.
+        var initial: [String: Double] = [:]
+        for p in parseBlendSpec(config.localVoice) { initial[p.id] = p.frac }
+
+        NSApp.setActivationPolicy(.regular)
+        let mixer = VoiceMixerController(
+            initial: initial,
+            onPreview: { [weak self] spec in
+                self?.runSpeak(
+                    withText: "The quick brown fox jumps over the lazy dog.",
+                    extraEnv: ["TTS_BACKEND": "local",
+                               "LOCAL_VOICE": spec,
+                               "LLM_CLEANUP": "off",
+                               "QUOTH_PREVIEW": "1"])
+            },
+            onSave: { [weak self] spec in
+                // A config panel: persist the blend; it applies on the next
+                // utterance.  (No auto-respeak — Preview already lets you hear
+                // it, and respeak would chase the throwaway preview sample.)
+                guard let self = self else { return }
+                self.config.localVoice = spec
+                self.config.save()
+                self.rebuildMenu()
+            },
+            onClose: { [weak self] in
+                self?.killCurrentProcess()          // stop any preview still playing
+                self?.mixerController = nil
+                NSApp.setActivationPolicy(.accessory)
+            })
+        mixerController = mixer
+        mixer.show()
     }
 
     @objc private func addCustomVoice() {
@@ -1582,6 +1669,164 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             return false
         }
     }
+}
+
+// MARK: - Voice Mixer panel
+
+/// A small panel with one slider per Kokoro voice. The user sets each voice's
+/// weight; Preview speaks a sample with the current blend, Save writes the
+/// normalized spec ("am_eric:0.70,af_heart:0.30") back to the config.
+final class VoiceMixerController: NSWindowController, NSWindowDelegate {
+    private var sliders: [NSSlider] = []
+    private var rowValueLabels: [NSTextField] = []
+    private let footer = NSTextField(labelWithString: "")
+
+    private let onPreview: (String) -> Void
+    private let onSave:    (String) -> Void
+    private let onClose:   () -> Void
+
+    init(initial: [String: Double],
+         onPreview: @escaping (String) -> Void,
+         onSave:    @escaping (String) -> Void,
+         onClose:   @escaping () -> Void) {
+        self.onPreview = onPreview
+        self.onSave    = onSave
+        self.onClose   = onClose
+
+        let width:  CGFloat = 460
+        let rowH:   CGFloat = 30
+        let topPad: CGFloat = 56          // header band
+        let botPad: CGFloat = 64          // footer + buttons
+        let height = topPad + CGFloat(kokoroVoices.count) * rowH + botPad
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        win.title = "Voice Mixer"
+        win.isReleasedWhenClosed = false
+        super.init(window: win)
+        win.delegate = self
+
+        let content = win.contentView!
+
+        let header = NSTextField(wrappingLabelWithString:
+            "Blend Kokoro voices. Set each voice\u{2019}s weight, then Preview or Save. "
+            + "Weights are normalized, so only their ratio matters.")
+        header.frame = NSRect(x: 20, y: height - 50, width: width - 40, height: 36)
+        header.font = .systemFont(ofSize: 11)
+        header.textColor = .secondaryLabelColor
+        content.addSubview(header)
+
+        for (i, v) in kokoroVoices.enumerated() {
+            let y = height - topPad - CGFloat(i + 1) * rowH + 4
+
+            let name = NSTextField(labelWithString: v.name)
+            name.frame = NSRect(x: 20, y: y, width: 168, height: 20)
+            name.font = .systemFont(ofSize: 12)
+            name.lineBreakMode = .byTruncatingTail
+            content.addSubview(name)
+
+            let slider = NSSlider(value: (initial[v.id] ?? 0) * 100,
+                                  minValue: 0, maxValue: 100,
+                                  target: self, action: #selector(sliderMoved))
+            slider.frame = NSRect(x: 196, y: y, width: width - 196 - 72, height: 20)
+            slider.tag = i
+            content.addSubview(slider)
+            sliders.append(slider)
+
+            let val = NSTextField(labelWithString: "0")
+            val.frame = NSRect(x: width - 64, y: y, width: 44, height: 20)
+            val.alignment = .right
+            val.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            val.textColor = .secondaryLabelColor
+            content.addSubview(val)
+            rowValueLabels.append(val)
+        }
+
+        footer.frame = NSRect(x: 20, y: 46, width: width - 40, height: 18)
+        footer.font = .systemFont(ofSize: 11)
+        footer.textColor = .secondaryLabelColor
+        footer.lineBreakMode = .byTruncatingTail
+        content.addSubview(footer)
+
+        let reset = NSButton(title: "Reset", target: self, action: #selector(resetTapped))
+        reset.frame = NSRect(x: 20, y: 12, width: 80, height: 28)
+        reset.bezelStyle = .rounded
+        content.addSubview(reset)
+
+        let preview = NSButton(title: "Preview", target: self, action: #selector(previewTapped))
+        preview.frame = NSRect(x: width - 210, y: 12, width: 92, height: 28)
+        preview.bezelStyle = .rounded
+        content.addSubview(preview)
+
+        let save = NSButton(title: "Save", target: self, action: #selector(saveTapped))
+        save.frame = NSRect(x: width - 110, y: 12, width: 90, height: 28)
+        save.bezelStyle = .rounded
+        save.keyEquivalent = "\r"
+        content.addSubview(save)
+
+        refreshLabels()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.center()
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    // Active (id, rawWeight) pairs for sliders above ~0.
+    private func activeWeights() -> [(id: String, w: Double)] {
+        var out: [(String, Double)] = []
+        for (i, v) in kokoroVoices.enumerated() where sliders[i].doubleValue >= 0.5 {
+            out.append((v.id, sliders[i].doubleValue))
+        }
+        return out
+    }
+
+    // "am_eric" for a single voice, else "am_eric:0.70,af_heart:0.30".
+    private func blendSpec() -> String? {
+        let active = activeWeights()
+        guard !active.isEmpty else { return nil }
+        if active.count == 1 { return active[0].id }
+        let total = active.reduce(0) { $0 + $1.w }
+        return active.map { "\($0.id):\(String(format: "%.2f", $0.w / total))" }
+            .joined(separator: ",")
+    }
+
+    private func refreshLabels() {
+        for (i, _) in kokoroVoices.enumerated() {
+            rowValueLabels[i].stringValue = "\(Int(sliders[i].doubleValue.rounded()))"
+        }
+        if let spec = blendSpec() {
+            footer.stringValue = "Mix: " + blendSummary(spec)
+        } else {
+            footer.stringValue = "Set at least one voice above 0%."
+        }
+    }
+
+    @objc private func sliderMoved() { refreshLabels() }
+
+    @objc private func resetTapped() {
+        sliders.forEach { $0.doubleValue = 0 }
+        refreshLabels()
+    }
+
+    @objc private func previewTapped() {
+        guard let spec = blendSpec() else { NSSound.beep(); return }
+        onPreview(spec)
+    }
+
+    @objc private func saveTapped() {
+        guard let spec = blendSpec() else { NSSound.beep(); return }
+        onSave(spec)
+        window?.close()
+    }
+
+    func windowWillClose(_ notification: Notification) { onClose() }
 }
 
 // MARK: - Entry point
