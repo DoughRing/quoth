@@ -100,6 +100,11 @@ if [ -f "$PID_FILE" ]; then
 fi
 
 # ── Read selected text ─────────────────────────────────────────────
+# Force a UTF-8 character type so pbpaste keeps non-ASCII text (ß, umlauts,
+# accents, CJK).  GUI-launched apps often have no LANG, making pbpaste fall back
+# to ASCII and drop them.  (The app also passes LC_CTYPE=UTF-8 to this process.)
+export LC_CTYPE="${LC_CTYPE:-UTF-8}"
+
 if [ -t 0 ]; then
     TEXT=$(pbpaste 2>/dev/null)
 else

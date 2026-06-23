@@ -4234,7 +4234,13 @@ check "Quoth.swift: API key dialog enables paste (regular activation)" \
     "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
 
 check "Quoth.swift: custom voice dialog enables paste (regular activation)" \
-    "yes" "$(awk '/func customVoice/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
+    "yes" "$(awk '/func addCustomVoice/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
+check "Quoth.swift: EditableTextField enables cmd-V in dialogs" "yes" \
+    "$(grep -q 'final class EditableTextField' "$SCRIPT_DIR/Quoth.swift" && grep -q 'NSText.paste' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
+check "Quoth.swift: named custom voices (add/remove + JSON)" "yes" \
+    "$(grep -q 'struct CustomVoice' "$SCRIPT_DIR/Quoth.swift" && grep -q 'func removeCustomVoice' "$SCRIPT_DIR/Quoth.swift" && grep -q 'custom_voices.json' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
+check "speak.sh: forces UTF-8 LC_CTYPE for non-ASCII pbpaste" "yes" \
+    "$(grep -q 'LC_CTYPE=\"\${LC_CTYPE:-UTF-8}\"' "$SPEAK_SH" && echo yes || echo no)"
 
 check "Quoth.swift: dialogs restore accessory policy via defer" \
     "yes" "$(grep -c 'defer.*setActivationPolicy(.accessory)' "$SCRIPT_DIR/Quoth.swift" | awk '{print ($1 >= 2) ? "yes" : "no"}')"

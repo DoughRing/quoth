@@ -9,6 +9,12 @@
   - **Optional Ollama backend** — set `LLM_BACKEND=ollama` and `OLLAMA_HOST` (e.g. a workstation on your LAN) to offload cleanup to a local Ollama server.
   - A persistent daemon (`llm_server.py`) keeps the model warm for ~1s responses; the settings app starts it in managed mode while the toggle is on.
   - **Fail-safe:** on any model error, timeout, refusal, or implausible length change, the original normalized text is spoken instead — audio always plays.
+- **Named custom voices** — add, select, and remove multiple custom ElevenLabs voices (a name + voice ID each) right from the **Voice** menu, persisted to `~/.config/quoth/custom_voices.json` (replaces the single overwritable slot). *Ported from upstream Speak11 PR #5 by @iOSonntag.*
+
+### Bug fixes
+
+- **Non-ASCII selections** (German ß/ä/ö/ü, accents, CJK) now read correctly — `speak.sh` and the app force a UTF-8 `LC_CTYPE`, so a GUI-launched `pbpaste` no longer falls back to ASCII and drops them. *(upstream PR #5)*
+- **Paste in dialogs** — `⌘V`/`⌘C`/`⌘X`/`⌘A` work in the Add Custom Voice dialog via a new `EditableTextField`. *(upstream PR #5)*
 
 ### Configuration
 
