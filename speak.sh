@@ -19,6 +19,8 @@ _ENV_LOCAL_VOICE="${LOCAL_VOICE:-}"
 _ENV_LOCAL_SPEED="${LOCAL_SPEED:-}"
 _ENV_SPEED="${SPEED:-}"
 _ENV_SENTENCE_PAUSE="${SENTENCE_PAUSE:-}"
+_ENV_LLM_CLEANUP="${LLM_CLEANUP:-}"
+_ENV_LLM_BACKEND="${LLM_BACKEND:-}"
 
 # Load settings written by the menu bar settings app.
 _CONFIG="$HOME/.config/speak11/config"
@@ -43,6 +45,10 @@ fi
 SPEED="${_ENV_SPEED:-${SPEED:-1.0}}"
 LOCAL_SPEED="${_ENV_LOCAL_SPEED:-${LOCAL_SPEED:-1.0}}"
 SENTENCE_PAUSE="${_ENV_SENTENCE_PAUSE:-${SENTENCE_PAUSE:-400}}"
+
+# LLM cleanup pass (optional second pass after normalize.py).
+LLM_CLEANUP="${_ENV_LLM_CLEANUP:-${LLM_CLEANUP:-off}}"
+LLM_BACKEND="${_ENV_LLM_BACKEND:-${LLM_BACKEND:-local}}"
 
 # ── Validate numeric config values ───────────────────────────────
 # Prevents malformed JSON if config is manually edited with bad values.
@@ -126,7 +132,91 @@ normalize_text() {
         printf '%s' "$1" | sed -e '/-$/{' -e 'N' -e 's/-\n//' -e '}'
     fi
 }
+
+# ── LLM cleanup pass (optional, runs after normalize.py) ───────────
+# A second, model-based pass that rewrites whatever still would not sound
+# right when spoken (leftover symbols, math, citations) into natural speech.
+# Gated by LLM_CLEANUP; on ANY failure it returns the normalize.py text so
+# audio always plays.  Local backend uses a warm daemon (llm_server.py);
+# the ollama backend calls its HTTP API directly (no daemon).
+LLM_SOCK="${LLM_SOCK:-$HOME/.local/share/speak11/llm.sock}"
+LLM_LOG="$HOME/.local/share/speak11/llm.log"
+
+# Export only the LLM_* config that is actually set, so the python helpers see
+# it without clobbering their built-in defaults with an empty string.
+for _v in LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL LLM_TEMP LLM_TIMEOUT \
+          LLM_MAX_TOKENS LLM_MIN_RATIO LLM_MAX_RATIO; do
+    [ -n "${!_v:-}" ] && export "$_v"
+done
+
+# Start the LLM daemon if not already running.  It uses flock internally, so a
+# second daemon exits immediately and we wait for the first one's socket.
+start_llm_daemon() {
+    local PY="$1" pid i=0
+    "$PY" "$SCRIPT_DIR/llm_server.py" </dev/null >> "$LLM_LOG" 2>&1 &
+    pid=$!
+    while [ $i -lt 120 ]; do
+        [ -S "$LLM_SOCK" ] && return 0
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" 2>/dev/null
+            if [ $? -eq 0 ]; then
+                while [ $i -lt 120 ]; do
+                    [ -S "$LLM_SOCK" ] && return 0
+                    sleep 0.5; i=$((i + 1))
+                done
+            fi
+            return 1
+        fi
+        sleep 0.5; i=$((i + 1))
+    done
+    return 1
+}
+
+# Send text to the LLM daemon; prints cleaned text, or nothing on failure.
+# The python client builds the JSON request itself (no bash json_encode dep).
+llm_daemon_request() {
+    "$VENV_PYTHON" -c '
+import socket, sys, json
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(float(sys.argv[3]))
+s.connect(sys.argv[1])
+s.sendall(json.dumps({"text": sys.argv[2]}).encode() + b"\n")
+d = b""
+while True:
+    c = s.recv(65536)
+    if not c:
+        break
+    d += c
+    if b"\n" in d:
+        break
+s.close()
+r = json.loads(d.decode())
+sys.stdout.write(r.get("text", "") if r.get("status") == "ok" else "")
+' "$LLM_SOCK" "$1" "${LLM_REQUEST_TIMEOUT:-120}" 2>> "$LLM_LOG"
+}
+
+llm_clean_text() {
+    # Disabled, no venv, or blank input → pass the text straight through.
+    case "$LLM_CLEANUP" in on | 1 | true | yes) ;; *) printf '%s' "$1"; return 0 ;; esac
+    [ -x "$VENV_PYTHON" ] || { printf '%s' "$1"; return 0; }
+    [[ "$1" =~ [^[:space:]] ]] || { printf '%s' "$1"; return 0; }
+
+    local cleaned=""
+    if [ "$LLM_BACKEND" = "ollama" ]; then
+        cleaned=$(printf '%s' "$1" | "$VENV_PYTHON" "$SCRIPT_DIR/llm_clean.py" 2>> "$LLM_LOG")
+    else
+        [ -S "$LLM_SOCK" ] || start_llm_daemon "$VENV_PYTHON" 2>> "$LLM_LOG"
+        [ -S "$LLM_SOCK" ] && cleaned=$(llm_daemon_request "$1")
+        # Daemon unavailable → cold one-shot fallback (loads the model directly).
+        [[ "$cleaned" =~ [^[:space:]] ]] || \
+            cleaned=$(printf '%s' "$1" | "$VENV_PYTHON" "$SCRIPT_DIR/llm_clean.py" 2>> "$LLM_LOG")
+    fi
+    # Any failure leaves cleaned blank → keep the normalized text.
+    if [[ "$cleaned" =~ [^[:space:]] ]]; then printf '%s' "$cleaned"; else printf '%s' "$1"; fi
+}
+
 TEXT=$(normalize_text "$TEXT")
+TEXT=$(llm_clean_text "$TEXT")
 # ── Locate speak11-audio CLI ──────────────────────────────────────
 # Used for both the mute check (below) and the audio queue player (later).
 _AUDIO_TOOL="$SCRIPT_DIR/speak11-audio"

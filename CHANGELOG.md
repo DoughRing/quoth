@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### New features
+
+- **AI cleanup pass** — an optional second pass that runs *after* the rule-based normalizer and rewrites whatever still would not sound right read aloud (leftover symbols, math, units, citation markers, formatting noise) into natural spoken English, without summarizing or changing meaning. Toggle it from the menu bar under **AI Cleanup**.
+  - **Local, on-device** by default via MLX (`mlx-lm`), using `mlx-community/gemma-3-4b-it-qat-4bit` — chosen by a head-to-head benchmark as the most faithful *non-thinking* small model (correct currency/units/citations, verbatim passthrough on clean text, sub-2s on Apple Silicon). Override with `LLM_MODEL`.
+  - **Optional Ollama backend** — set `LLM_BACKEND=ollama` and `OLLAMA_HOST` (e.g. a workstation on your LAN) to offload cleanup to a local Ollama server.
+  - A persistent daemon (`llm_server.py`) keeps the model warm for ~1s responses; the settings app starts it in managed mode while the toggle is on.
+  - **Fail-safe:** on any model error, timeout, refusal, or implausible length change, the original normalized text is spoken instead — audio always plays.
+
+### Configuration
+
+- New config keys: `LLM_CLEANUP` (`on`/`off`, default `off`) and `LLM_BACKEND` (`local`/`ollama`), plus optional `LLM_MODEL`, `OLLAMA_HOST`, `OLLAMA_MODEL`, `LLM_TEMP`, `LLM_TIMEOUT`, `LLM_MIN_RATIO`, `LLM_MAX_RATIO`.
+
+### Infrastructure
+
+- `install-local.sh` now installs `mlx-lm` alongside `mlx-audio`, and restricts the Python search to 3.10–3.12 (mlx is incompatible with 3.13+).
+- Test suite: added an `llm cleanup` section (file/compile, sanity-guard, disabled-passthrough, wiring, and installer checks).
+
 ## v1.1.0
 
 ### Highlights

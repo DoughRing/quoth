@@ -6620,6 +6620,72 @@ else
     check "backend: normalize_text function not found" "yes" "no"
 fi
 
+# ── LLM cleanup pass ─────────────────────────────────────────────
+section "llm cleanup"
+
+LLM_CLEAN_PY="$SCRIPT_DIR/llm_clean.py"
+LLM_SERVER_PY="$SCRIPT_DIR/llm_server.py"
+INSTALL_CMD="$SCRIPT_DIR/install.command"
+INSTALL_LOCAL="$SCRIPT_DIR/install-local.sh"
+
+# Files present and valid Python (mlx imports are lazy, so compile needs no mlx).
+check "llm: llm_clean.py exists" "yes" "$([ -f "$LLM_CLEAN_PY" ] && echo yes || echo no)"
+check "llm: llm_server.py exists" "yes" "$([ -f "$LLM_SERVER_PY" ] && echo yes || echo no)"
+check "llm: llm_clean.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$LLM_CLEAN_PY" 2>/dev/null; echo $?)"
+check "llm: llm_server.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$LLM_SERVER_PY" 2>/dev/null; echo $?)"
+
+# Default model is the benchmarked faithful non-thinking one.
+check "llm: default model is gemma-3-4b-qat" "yes" \
+    "$(grep -q 'DEFAULT_MODEL = "mlx-community/gemma-3-4b-it-qat-4bit"' "$LLM_CLEAN_PY" && echo yes || echo no)"
+
+# Empty / whitespace input passes through WITHOUT loading a model.
+check "llm: empty input passthrough" "" "$(printf '' | "$VENV_PYTHON" "$LLM_CLEAN_PY" 2>/dev/null)"
+check "llm: whitespace passthrough" "   " "$(printf '   ' | "$VENV_PYTHON" "$LLM_CLEAN_PY" 2>/dev/null)"
+
+# Sanity guard: reject empty / summarized / refusal; accept a faithful rewrite.
+check "llm: sanity rejects empty" "False" \
+    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("hello world",""))')"
+check "llm: sanity rejects summarized" "False" \
+    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("a"*100,"ok"))')"
+check "llm: sanity rejects refusal" "False" \
+    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("Tell me about cats, dogs, and birds.","I cannot help with that request."))')"
+check "llm: sanity accepts faithful rewrite" "True" \
+    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("The dose was 5 mg.","The dose was five milligrams."))')"
+check "llm: strips think block" "Hello." \
+    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L._strip_wrapping("<think>reasoning</think>Hello."))')"
+
+# speak.sh wiring: function defined, called after normalize, default off.
+check "llm: speak.sh defines llm_clean_text" "yes" \
+    "$(grep -q '^llm_clean_text() {' "$SPEAK_SH" && echo yes || echo no)"
+check "llm: speak.sh calls llm_clean_text after normalize" "yes" \
+    "$(_n=$(grep -n 'TEXT=$(normalize_text' "$SPEAK_SH" | head -1 | cut -d: -f1); \
+        _l=$(grep -n 'TEXT=$(llm_clean_text' "$SPEAK_SH" | head -1 | cut -d: -f1); \
+        { [ -n "$_n" ] && [ -n "$_l" ] && [ "$_l" -gt "$_n" ] && echo yes; } || echo no)"
+check "llm: speak.sh defaults LLM_CLEANUP off" "yes" \
+    "$(grep -q 'LLM_CLEANUP="${_ENV_LLM_CLEANUP:-${LLM_CLEANUP:-off}}"' "$SPEAK_SH" && echo yes || echo no)"
+
+# Disabled and no-venv both pass the text straight through (extract the real fn).
+_LLMLIB=$(mktemp "${TMPDIR:-/tmp}/speak11_llmfn_XXXXXXXXXX")
+sed -n '/^llm_clean_text() {/,/^}/p' "$SPEAK_SH" > "$_LLMLIB"
+check "llm: disabled → passthrough" "Hello [12] world." \
+    "$(VENV_PYTHON=/nonexistent LLM_CLEANUP=off bash -c 'source "$1"; llm_clean_text "Hello [12] world."' _ "$_LLMLIB")"
+check "llm: enabled but no venv → passthrough" "Keep this text." \
+    "$(VENV_PYTHON=/nonexistent LLM_CLEANUP=on LLM_BACKEND=local bash -c 'source "$1"; llm_clean_text "Keep this text."' _ "$_LLMLIB")"
+rm -f "$_LLMLIB"
+
+# Swift settings: load + save the keys, has the toggle and managed daemon.
+check "llm: Swift loads LLM_CLEANUP" "yes" "$(grep -q 'case "LLM_CLEANUP"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "llm: Swift saves LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANUP=' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "llm: Swift has toggleLLMCleanup" "yes" "$(grep -q 'func toggleLLMCleanup' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "llm: Swift manages llm_server daemon" "yes" "$(grep -q 'llmServerPath' "$SETTINGS_SWIFT" && echo yes || echo no)"
+
+# Installer deploys the new scripts and installs mlx-lm; python capped < 3.13.
+check "llm: install.command deploys llm_clean.py" "yes" "$(grep -q 'llm_clean.py" "\$INSTALL_DIR/llm_clean.py"' "$INSTALL_CMD" && echo yes || echo no)"
+check "llm: install.command deploys llm_server.py" "yes" "$(grep -q 'llm_server.py" "\$INSTALL_DIR/llm_server.py"' "$INSTALL_CMD" && echo yes || echo no)"
+check "llm: install.command config has LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANUP="off"' "$INSTALL_CMD" && echo yes || echo no)"
+check "llm: install-local.sh installs mlx-lm" "yes" "$(grep -q 'install mlx-lm' "$INSTALL_LOCAL" && echo yes || echo no)"
+check "llm: install-local.sh caps python below 3.13" "yes" "$(grep -q 'sys.version_info\[:2\] < (3,13)' "$INSTALL_LOCAL" && echo yes || echo no)"
+
 # ── Summary ──────────────────────────────────────────────────────
 
 printf "\n────────────────────────────────────────────\n"

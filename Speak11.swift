@@ -33,6 +33,10 @@ struct Config {
     // Inter-sentence pause (milliseconds at 1.0x speed, scales with speed)
     var sentencePause:   Int    = 400
 
+    // LLM cleanup pass (optional second pass after normalize.py)
+    var llmCleanup:      Bool   = false           // on/off
+    var llmBackend:      String = "local"         // "local" (MLX) or "ollama"
+
     static func load() -> Config {
         var c = Config()
         guard let raw = try? String(contentsOfFile: configPath, encoding: .utf8) else { return c }
@@ -62,6 +66,8 @@ struct Config {
             case "LOCAL_VOICE":          c.localVoice         = value
             case "LOCAL_SPEED":          c.localSpeed         = Double(value) ?? c.localSpeed
             case "SENTENCE_PAUSE":       c.sentencePause      = Int(value) ?? c.sentencePause
+            case "LLM_CLEANUP":          c.llmCleanup         = value == "on" || value == "true" || value == "1"
+            case "LLM_BACKEND":          c.llmBackend         = value
             default: break
             }
         }
@@ -84,6 +90,8 @@ struct Config {
             "LOCAL_VOICE=\"\(localVoice)\"",
             "LOCAL_SPEED=\"\(String(format: "%.2f", localSpeed))\"",
             "SENTENCE_PAUSE=\"\(sentencePause)\"",
+            "LLM_CLEANUP=\"\(llmCleanup ? "on" : "off")\"",
+            "LLM_BACKEND=\"\(llmBackend)\"",
         ]
         try? (lines.joined(separator: "\n") + "\n")
             .write(toFile: configPath, atomically: true, encoding: .utf8)
@@ -252,6 +260,9 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     // TTS daemon process (managed mode — started by this app)
     private var ttsDaemonProcess: Process?
 
+    // LLM cleanup daemon process (managed mode — started by this app)
+    private var llmDaemonProcess: Process?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(
@@ -263,12 +274,14 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             requestAccessibility()
         }
         updateTTSDaemon()
+        updateLLMDaemon()
         fetchCredits()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         killCurrentProcess()
         stopTTSDaemon()
+        stopLLMDaemon()
     }
 
     // Re-read config every time the menu opens so we pick up changes from
@@ -277,10 +290,13 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     func menuWillOpen(_ menu: NSMenu) {
         let fresh = Config.load()
         if fresh.backendsInstalled != config.backendsInstalled ||
-           fresh.ttsBackend != config.ttsBackend {
+           fresh.ttsBackend != config.ttsBackend ||
+           fresh.llmCleanup != config.llmCleanup ||
+           fresh.llmBackend != config.llmBackend {
             config = fresh
             rebuildMenu()
             updateTTSDaemon()
+            updateLLMDaemon()
         }
         fetchCredits()
     }
@@ -549,6 +565,62 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }
     }
 
+    // MARK: - LLM cleanup daemon lifecycle
+
+    // The LLM daemon is needed only when the cleanup pass is on, the backend is
+    // the on-device MLX model, and the local venv (which provides mlx-lm) exists.
+    // The ollama backend talks HTTP directly from speak.sh and needs no daemon.
+    private var needsLLMDaemon: Bool {
+        config.llmCleanup && config.llmBackend == "local" && isLocalInstalled
+    }
+
+    private var llmServerPath: String {
+        ((speakPath as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent("llm_server.py")
+    }
+
+    private func startLLMDaemon() {
+        guard needsLLMDaemon else { return }
+        if let existing = llmDaemonProcess, existing.isRunning { return }
+
+        let python = venvPythonPath
+        let server = llmServerPath
+
+        guard FileManager.default.isExecutableFile(atPath: python),
+              FileManager.default.fileExists(atPath: server) else { return }
+
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: python)
+        task.arguments = [server, "--managed"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+
+        do {
+            try task.run()
+            llmDaemonProcess = task
+        } catch {
+            // Daemon failed to start — speak.sh falls back to a cold one-shot.
+        }
+    }
+
+    private func stopLLMDaemon() {
+        guard let process = llmDaemonProcess, process.isRunning else {
+            llmDaemonProcess = nil
+            return
+        }
+        process.terminate()  // sends SIGTERM → daemon cleans up and exits
+        llmDaemonProcess = nil
+    }
+
+    private func updateLLMDaemon() {
+        if needsLLMDaemon {
+            startLLMDaemon()
+        } else {
+            stopLLMDaemon()
+        }
+    }
+
     private func stopSpeaking() {
         killCurrentProcess()
         speakLock.lock()
@@ -745,6 +817,21 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         pauseItem.target = self
         menu.addItem(pauseItem)
         menu.addItem(.separator())
+
+        // AI Cleanup — optional LLM pass that rewrites text to read more
+        // naturally before speaking.  Needs the local venv (provides mlx-lm).
+        if isLocalInstalled {
+            let llmItem = NSMenuItem(
+                title:  "AI Cleanup",
+                action: #selector(toggleLLMCleanup),
+                keyEquivalent: "")
+            llmItem.target = self
+            llmItem.state = config.llmCleanup ? .on : .off
+            llmItem.toolTip = "Rewrite text with a local AI model so it reads "
+                + "more naturally before speaking (runs after normalization)."
+            menu.addItem(llmItem)
+            menu.addItem(.separator())
+        }
 
         // API Key + Credits — when ElevenLabs is active
         if showEl {
@@ -1162,6 +1249,13 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         config.save()
         rebuildMenu()
         scheduleRespeak()
+    }
+
+    @objc private func toggleLLMCleanup() {
+        config.llmCleanup.toggle()
+        config.save()
+        updateLLMDaemon()   // start/stop the warm model daemon to match
+        rebuildMenu()
     }
 
     // MARK: - Credits Display

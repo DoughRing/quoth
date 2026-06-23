@@ -286,6 +286,8 @@ mkdir -p "$INSTALL_DIR"
 cp -f "$SCRIPT_DIR/speak.sh" "$INSTALL_DIR/speak.sh"
 cp -f "$SCRIPT_DIR/normalize.py" "$INSTALL_DIR/normalize.py"
 cp -f "$SCRIPT_DIR/tts_server.py" "$INSTALL_DIR/tts_server.py"
+cp -f "$SCRIPT_DIR/llm_clean.py" "$INSTALL_DIR/llm_clean.py"
+cp -f "$SCRIPT_DIR/llm_server.py" "$INSTALL_DIR/llm_server.py"
 cp -f "$SCRIPT_DIR/install-local.sh" "$INSTALL_DIR/install-local.sh"
 if [ -f "$SCRIPT_DIR/uninstall.command" ]; then
     cp -f "$SCRIPT_DIR/uninstall.command" "$INSTALL_DIR/uninstall.command"
@@ -567,6 +569,8 @@ USE_SPEAKER_BOOST="true"
 SPEED="1.0"
 LOCAL_VOICE="bf_lily"
 LOCAL_SPEED="1.0"
+LLM_CLEANUP="off"
+LLM_BACKEND="local"
 CFGEOF
     step "Default config created"
 fi

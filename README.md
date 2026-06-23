@@ -81,6 +81,16 @@ Click the **waveform icon** in the menu bar. The menu adapts to your setup — y
 
 Settings take effect immediately — no restart needed.
 
+### AI cleanup (local LLM)
+
+| Setting | Options |
+|---------|---------|
+| **AI Cleanup** | On/off. When on, a local LLM rewrites the text *after* normalization so it reads more naturally aloud — expanding leftover symbols, math, and units, and dropping citation markers — without summarizing or changing meaning. Shown only when local TTS is installed (it shares the same Python venv). |
+
+By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (downloaded on first use, ~2.5 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Speak11 falls back to the normalized text so audio always plays.
+
+To offload to an [Ollama](https://ollama.com) server instead (e.g. a workstation on your LAN), set `LLM_BACKEND="ollama"` and `OLLAMA_HOST` (see [Environment variables](#environment-variables)).
+
 ### ElevenLabs voices
 
 | Name | Style |
@@ -161,6 +171,8 @@ SPEED="1.00"
 LOCAL_VOICE="bf_lily"
 LOCAL_SPEED="1.00"
 SENTENCE_PAUSE="400"
+LLM_CLEANUP="off"
+LLM_BACKEND="local"
 ```
 
 ### Environment variables
@@ -181,6 +193,11 @@ export LOCAL_VOICE="am_adam"                   # Kokoro voice ID
 export LOCAL_SPEED="1.25"                      # 0.5 to 2.0
 export SENTENCE_PAUSE="400"                    # inter-sentence pause (ms at 1× speed, default 400)
 export SPEAK11_IDLE_TIMEOUT="600"              # daemon idle shutdown (seconds, default 300)
+export LLM_CLEANUP="on"                        # AI cleanup pass: "on" or "off" (default off)
+export LLM_BACKEND="local"                     # "local" (on-device MLX) or "ollama"
+export LLM_MODEL="mlx-community/gemma-3-4b-it-qat-4bit"   # MLX model id (local backend)
+export OLLAMA_HOST="http://workstation.local:11434"      # ollama endpoint (ollama backend)
+export OLLAMA_MODEL="gemma3:4b"                # ollama model tag (ollama backend)
 ```
 
 Debug variables (not needed for normal use):

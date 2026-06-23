@@ -40,7 +40,7 @@ find_python() {
         p=$(command -v "$py" 2>/dev/null || echo "$py")
         [ -x "$p" ] || continue
         local ver
-        ver=$("$p" -c "import sys; print(sys.version_info >= (3,10))" 2>/dev/null) || continue
+        ver=$("$p" -c "import sys; print((3,10) <= sys.version_info[:2] < (3,13))" 2>/dev/null) || continue
         if [ "$ver" = "True" ]; then
             echo "$p"
             return 0
@@ -60,7 +60,7 @@ download_python() {
     # Return cached standalone if already downloaded
     if [ -x "$STANDALONE_DIR/bin/python3" ]; then
         local ver
-        ver=$("$STANDALONE_DIR/bin/python3" -c "import sys; print(sys.version_info >= (3,10))" 2>/dev/null) || true
+        ver=$("$STANDALONE_DIR/bin/python3" -c "import sys; print((3,10) <= sys.version_info[:2] < (3,13))" 2>/dev/null) || true
         if [ "$ver" = "True" ]; then
             echo "$STANDALONE_DIR/bin/python3"
             return 0
@@ -147,6 +147,14 @@ else
         exit 1
     fi
     echo "mlx-audio installed."
+fi
+
+# ── Ensure mlx-lm (optional LLM cleanup pass) is installed ────────
+# Idempotent: covers both a fresh venv and an upgrade of an existing one.
+if ! "$VENV_DIR/bin/python3" -c "import mlx_lm" 2>/dev/null; then
+    echo "Installing mlx-lm for the optional LLM cleanup pass…"
+    "$VENV_DIR/bin/pip" install mlx-lm 2>&1 || \
+        echo "Warning: mlx-lm install failed; LLM cleanup will be unavailable until reinstall." >&2
 fi
 
 # ── Download Kokoro model ──────────────────────────────────────
