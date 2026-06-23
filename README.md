@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icon.svg" width="96" height="96" alt="Speak11 icon">
+  <img src="icon.svg" width="96" height="96" alt="Quoth icon">
 </p>
 
-<h1 align="center">Speak11</h1>
+<h1 align="center">Quoth</h1>
 
 <p align="center">
   Select text in any app, press <kbd>⌥</kbd><kbd>⇧</kbd><kbd>/</kbd>, hear it read aloud.<br>
@@ -25,9 +25,9 @@
 
 ## Installation
 
-1. **[Download the latest release](../../releases/latest/download/speak11.dmg)** (a DMG — a few hundred KB).
-2. Open it and **drag Speak11 to Applications**.
-3. The first time, **right-click Speak11 → Open** and click **Open** (it's self-signed rather than App-Store signed, so macOS asks once).
+1. **[Download the latest release](../../releases/latest/download/quoth.dmg)** (a DMG — a few hundred KB).
+2. Open it and **drag Quoth to Applications**.
+3. The first time, **right-click Quoth → Open** and click **Open** (it's self-signed rather than App-Store signed, so macOS asks once).
 4. The **waveform icon** appears in your menu bar. On first launch macOS asks for **Accessibility** permission — click **Allow** so the `⌥⇧/` hotkey works.
 5. Click the icon → paste your ElevenLabs **API Key** for cloud TTS, or open the **Backend** submenu and switch to **Local** to set up free offline TTS.
 
@@ -89,7 +89,7 @@ Settings take effect immediately — no restart needed.
 |---------|---------|
 | **AI Cleanup** | On/off. When on, a local LLM rewrites the text *after* normalization so it reads more naturally aloud — expanding leftover symbols, math, and units, and dropping citation markers — without summarizing or changing meaning. Shown only when local TTS is installed (it shares the same Python venv). |
 
-By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (downloaded the first time you turn on AI Cleanup, ~2.8 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Speak11 falls back to the normalized text so audio always plays.
+By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (downloaded the first time you turn on AI Cleanup, ~2.8 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Quoth falls back to the normalized text so audio always plays.
 
 To offload to an [Ollama](https://ollama.com) server instead (e.g. a workstation on your LAN), set `LLM_BACKEND="ollama"` and `OLLAMA_HOST` (see [Environment variables](#environment-variables)).
 
@@ -133,13 +133,13 @@ Double-click **`uninstall.command`** — it removes everything including the Acc
 | Symptom | Fix |
 |---------|-----|
 | `⌥⇧/` does nothing | Grant Accessibility permission when prompted, or check System Settings → Privacy & Security → Accessibility |
-| Waveform icon not in menu bar | Open `~/Applications/Speak11.app` manually, or re-run `install.command` |
+| Waveform icon not in menu bar | Open `~/Applications/Quoth.app` manually, or re-run `install.command` |
 | HTTP 401 | API key is wrong or expired — run `install.command` again |
 | HTTP 429 | Monthly character quota exceeded — if both backends are installed, the app automatically falls back to local TTS. On Apple Silicon with ElevenLabs only, it will offer to install local TTS as a free alternative |
 | "python3 not found" | Run `xcode-select --install` in Terminal |
-| Settings app fails to compile | Check `~/.local/share/speak11/install.log` for the error. Usually fixed by updating Command Line Tools: `sudo rm -rf /Library/Developer/CommandLineTools && xcode-select --install` |
-| Local TTS is slow | Check `~/.local/share/speak11/tts.log` for errors. The TTS daemon keeps the model loaded and warmed up in memory so requests are near-instant |
-| Audio playback issues | Set `SPEAK11_NO_QUEUE_PLAYER=1` to fall back to afplay (slower but simpler). If that fixes it, the issue is with the audio queue player — re-run `install.command` to rebuild it |
+| Settings app fails to compile | Check `~/.local/share/quoth/install.log` for the error. Usually fixed by updating Command Line Tools: `sudo rm -rf /Library/Developer/CommandLineTools && xcode-select --install` |
+| Local TTS is slow | Check `~/.local/share/quoth/tts.log` for errors. The TTS daemon keeps the model loaded and warmed up in memory so requests are near-instant |
+| Audio playback issues | Set `QUOTH_NO_QUEUE_PLAYER=1` to fall back to afplay (slower but simpler). If that fixes it, the issue is with the audio queue player — re-run `install.command` to rebuild it |
 
 ## Cost
 
@@ -149,7 +149,9 @@ Double-click **`uninstall.command`** — it removes everything including the Acc
 
 ## License
 
-[Unlicense](LICENSE) — public domain. Created by [Stefano Martiniani](https://github.com/smcantab).
+[Unlicense](LICENSE) — public domain.
+
+Quoth is a fork of [**Speak11**](https://github.com/smcantab/speak11) by [Stefano Martiniani](https://github.com/smcantab), extended with an optional local-LLM cleanup pass, a Kokoro TTS crash fix, stable code signing, and DMG distribution.
 
 ---
 
@@ -158,7 +160,7 @@ Double-click **`uninstall.command`** — it removes everything including the Acc
 
 ### Config file
 
-Settings are saved to `~/.config/speak11/config`. You can edit this file directly:
+Settings are saved to `~/.config/quoth/config`. You can edit this file directly:
 
 ```bash
 TTS_BACKEND="auto"
@@ -194,7 +196,7 @@ export USE_SPEAKER_BOOST="true"                # "true" or "false"
 export LOCAL_VOICE="am_adam"                   # Kokoro voice ID
 export LOCAL_SPEED="1.25"                      # 0.5 to 2.0
 export SENTENCE_PAUSE="400"                    # inter-sentence pause (ms at 1× speed, default 400)
-export SPEAK11_IDLE_TIMEOUT="600"              # daemon idle shutdown (seconds, default 300)
+export QUOTH_IDLE_TIMEOUT="600"              # daemon idle shutdown (seconds, default 300)
 export LLM_CLEANUP="on"                        # AI cleanup pass: "on" or "off" (default off)
 export LLM_BACKEND="local"                     # "local" (on-device MLX) or "ollama"
 export LLM_MODEL="mlx-community/gemma-3-4b-it-qat-4bit"   # MLX model id (local backend)
@@ -205,8 +207,8 @@ export OLLAMA_MODEL="gemma3:4b"                # ollama model tag (ollama backen
 Debug variables (not needed for normal use):
 
 ```bash
-export SPEAK11_TRACE=1                         # print timing trace to stderr
-export SPEAK11_NO_QUEUE_PLAYER=1               # fall back to afplay (one process per sentence)
+export QUOTH_TRACE=1                         # print timing trace to stderr
+export QUOTH_NO_QUEUE_PLAYER=1               # fall back to afplay (one process per sentence)
 export VENV_PYTHON="/path/to/python3"          # override the default venv Python
 ```
 
@@ -226,7 +228,7 @@ export VENV_PYTHON="/path/to/python3"          # override the default venv Pytho
 
 The global hotkey requires Accessibility access. The app prompts for this on first launch, but if you need to grant it manually:
 
-**System Settings → Privacy & Security → Accessibility** → enable **Speak11**
+**System Settings → Privacy & Security → Accessibility** → enable **Quoth**
 
 The hotkey activates automatically once access is granted.
 
@@ -249,7 +251,7 @@ The installer also creates a macOS Services action you can bind to any shortcut.
 
 Local TTS uses a persistent daemon (`tts_server.py`) that keeps the Kokoro model loaded in memory. When the menu bar app is running, it manages the daemon directly -- the daemon stays alive as long as the app is open. If you run `speak.sh` from the terminal without the app, the daemon starts on first request and shuts down after 5 minutes of inactivity.
 
-Logs are written to `~/.local/share/speak11/tts.log`. Installer errors (pip, swiftc) go to `~/.local/share/speak11/install.log`.
+Logs are written to `~/.local/share/quoth/tts.log`. Installer errors (pip, swiftc) go to `~/.local/share/quoth/install.log`.
 
 ### Updating
 
@@ -259,8 +261,8 @@ To update your API key, run `install.command` again — or update it directly:
 
 ```bash
 security add-generic-password \
-  -a "speak11" \
-  -s "speak11-api-key" \
+  -a "quoth" \
+  -s "quoth-api-key" \
   -w "your-new-key" \
   -U
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Persistent TTS daemon for Speak11.
+"""Persistent TTS daemon for Quoth.
 
 Keeps the Kokoro model loaded in memory and serves TTS requests over a Unix
 socket.
@@ -23,14 +23,14 @@ import traceback
 
 # ── Paths ────────────────────────────────────────────────────────────
 
-DATA_DIR = os.path.expanduser("~/.local/share/speak11")
+DATA_DIR = os.path.expanduser("~/.local/share/quoth")
 SOCKET_PATH = os.path.join(DATA_DIR, "tts.sock")
 PID_FILE = os.path.join(DATA_DIR, "tts_server.pid")
 LOCK_FILE = os.path.join(DATA_DIR, "tts_server.lock")
 LOG_FILE = os.path.join(DATA_DIR, "tts.log")
 
-# Idle timeout in seconds.  Override with SPEAK11_IDLE_TIMEOUT env var.
-IDLE_TIMEOUT = int(os.environ.get("SPEAK11_IDLE_TIMEOUT", "300"))
+# Idle timeout in seconds.  Override with QUOTH_IDLE_TIMEOUT env var.
+IDLE_TIMEOUT = int(os.environ.get("QUOTH_IDLE_TIMEOUT", "300"))
 
 # ── Logging ──────────────────────────────────────────────────────────
 
@@ -69,7 +69,7 @@ def _patch_kokoro():
         import mlx.core as mx
         from mlx_audio.tts.models.kokoro import istftnet
 
-        if getattr(istftnet.SineGen, "_speak11_len_fix", False):
+        if getattr(istftnet.SineGen, "_quoth_len_fix", False):
             return
 
         def _call(self, f0):
@@ -85,7 +85,7 @@ def _patch_kokoro():
             return sine_waves, uv, noise
 
         istftnet.SineGen.__call__ = _call
-        istftnet.SineGen._speak11_len_fix = True
+        istftnet.SineGen._quoth_len_fix = True
         log("applied Kokoro SineGen length-mismatch fix")
     except Exception as e:  # noqa: BLE001 — patch is best-effort
         log(f"Kokoro patch skipped (non-fatal): {e}")
@@ -135,8 +135,8 @@ def generate_audio(text, voice, speed, lang_code, cancel_check=None):
     import numpy as np
     from mlx_audio.audio_io import write as audio_write
 
-    tmp_dir = tempfile.mkdtemp(prefix="speak11_tts_")
-    out_path = os.path.join(tmp_dir, "speak11.wav")
+    tmp_dir = tempfile.mkdtemp(prefix="quoth_tts_")
+    out_path = os.path.join(tmp_dir, "quoth.wav")
 
     try:
         results = model.generate(
@@ -350,7 +350,7 @@ def main():
     import glob
     import shutil
 
-    for d in glob.glob(os.path.join(tempfile.gettempdir(), "speak11_tts_*")):
+    for d in glob.glob(os.path.join(tempfile.gettempdir(), "quoth_tts_*")):
         try:
             shutil.rmtree(d, ignore_errors=True)
         except OSError:

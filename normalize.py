@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Speak11 text normalizer — reads stdin, writes TTS-ready text to stdout.
+"""Quoth text normalizer — reads stdin, writes TTS-ready text to stdout.
 
 Architecture: source detection -> front-end -> shared back-end.
 Each front-end converts its source format into clean prose.
@@ -492,7 +492,7 @@ def _frontend_latex(t):
 
     # ── L2: Custom macro expansion ──
     _macro_table = {}
-    _mcache = os.path.expanduser('~/.config/speak11/latex_macros.tex')
+    _mcache = os.path.expanduser('~/.config/quoth/latex_macros.tex')
     if os.path.isfile(_mcache):
         try:
             with open(_mcache) as f:

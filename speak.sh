@@ -1,5 +1,5 @@
 #!/bin/bash
-# speak.sh — Speak11 for macOS
+# speak.sh — Quoth for macOS
 # Select text in any app, press your hotkey, hear it spoken.
 #
 # Supports three backend modes:
@@ -8,7 +8,7 @@
 #   - auto        — tries ElevenLabs first, falls back to local silently
 #
 # Requirements: afplay (built into macOS), curl (for ElevenLabs),
-#   venv python at ~/.local/share/speak11/venv (installed by install.command)
+#   venv python at ~/.local/share/quoth/venv (installed by install.command)
 
 # ── Configuration ──────────────────────────────────────────────────
 
@@ -23,7 +23,7 @@ _ENV_LLM_CLEANUP="${LLM_CLEANUP:-}"
 _ENV_LLM_BACKEND="${LLM_BACKEND:-}"
 
 # Load settings written by the menu bar settings app.
-_CONFIG="$HOME/.config/speak11/config"
+_CONFIG="$HOME/.config/quoth/config"
 [ -f "$_CONFIG" ] && source "$_CONFIG"
 
 # Priority: environment variable > config file > hardcoded default.
@@ -33,7 +33,7 @@ LOCAL_VOICE="${_ENV_LOCAL_VOICE:-${LOCAL_VOICE:-bf_lily}}"
 
 # ElevenLabs settings (loaded when needed — both "elevenlabs" and "auto" modes)
 if [ "$TTS_BACKEND" = "elevenlabs" ] || [ "$TTS_BACKEND" = "auto" ]; then
-    ELEVENLABS_API_KEY="${ELEVENLABS_API_KEY:-$(security find-generic-password -a "speak11" -s "speak11-api-key" -w 2>/dev/null)}"
+    ELEVENLABS_API_KEY="${ELEVENLABS_API_KEY:-$(security find-generic-password -a "quoth" -s "quoth-api-key" -w 2>/dev/null)}"
     VOICE_ID="${ELEVENLABS_VOICE_ID:-${VOICE_ID:-pFZP5JQG7iQjIQuC4Bku}}"
     MODEL_ID="${ELEVENLABS_MODEL_ID:-${MODEL_ID:-eleven_flash_v2_5}}"
     STABILITY="${STABILITY:-0.5}"
@@ -75,9 +75,9 @@ if [ "$TTS_BACKEND" = "auto" ]; then
 fi
 
 # ── Toggle: stop playback if already running ───────────────────────
-PID_FILE="${TMPDIR:-/tmp}/speak11_tts.pid"
-TEXT_FILE="${TMPDIR:-/tmp}/speak11_text"
-STATUS_FILE="${TMPDIR:-/tmp}/speak11_status"
+PID_FILE="${TMPDIR:-/tmp}/quoth_tts.pid"
+TEXT_FILE="${TMPDIR:-/tmp}/quoth_text"
+STATUS_FILE="${TMPDIR:-/tmp}/quoth_status"
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null)
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
@@ -121,7 +121,7 @@ TEXT=$(printf '%s' "$TEXT" | iconv -f UTF-8 -t UTF-8//IGNORE)
 # Cleans artifacts from PDF copy-paste so TTS engines read text naturally.
 # Uses normalize.py (venv python + ftfy); falls back to bash sed if absent.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VENV_PYTHON="${VENV_PYTHON:-$HOME/.local/share/speak11/venv/bin/python3}"
+VENV_PYTHON="${VENV_PYTHON:-$HOME/.local/share/quoth/venv/bin/python3}"
 normalize_text() {
     local result
     if [ -x "$VENV_PYTHON" ] && \
@@ -139,8 +139,8 @@ normalize_text() {
 # Gated by LLM_CLEANUP; on ANY failure it returns the normalize.py text so
 # audio always plays.  Local backend uses a warm daemon (llm_server.py);
 # the ollama backend calls its HTTP API directly (no daemon).
-LLM_SOCK="${LLM_SOCK:-$HOME/.local/share/speak11/llm.sock}"
-LLM_LOG="$HOME/.local/share/speak11/llm.log"
+LLM_SOCK="${LLM_SOCK:-$HOME/.local/share/quoth/llm.sock}"
+LLM_LOG="$HOME/.local/share/quoth/llm.log"
 
 # Export only the LLM_* config that is actually set, so the python helpers see
 # it without clobbering their built-in defaults with an empty string.
@@ -217,16 +217,16 @@ llm_clean_text() {
 
 TEXT=$(normalize_text "$TEXT")
 TEXT=$(llm_clean_text "$TEXT")
-# ── Locate speak11-audio CLI ──────────────────────────────────────
+# ── Locate quoth-audio CLI ──────────────────────────────────────
 # Used for both the mute check (below) and the audio queue player (later).
-_AUDIO_TOOL="$SCRIPT_DIR/speak11-audio"
-[ -x "$_AUDIO_TOOL" ] || _AUDIO_TOOL="$HOME/.local/bin/speak11-audio"
+_AUDIO_TOOL="$SCRIPT_DIR/quoth-audio"
+[ -x "$_AUDIO_TOOL" ] || _AUDIO_TOOL="$HOME/.local/bin/quoth-audio"
 
 # ── Mute check ────────────────────────────────────────────────────
-# When launched from Speak11.app, the mute check is done in-process via
-# CoreAudio (microseconds). SPEAK11_MUTE_CHECKED=1 signals this.
-# Standalone: speak11-audio CLI (35ms) or osascript fallback (80-500ms).
-if [ "${SPEAK11_MUTE_CHECKED:-}" != "1" ]; then
+# When launched from Quoth.app, the mute check is done in-process via
+# CoreAudio (microseconds). QUOTH_MUTE_CHECKED=1 signals this.
+# Standalone: quoth-audio CLI (35ms) or osascript fallback (80-500ms).
+if [ "${QUOTH_MUTE_CHECKED:-}" != "1" ]; then
     if [ -x "$_AUDIO_TOOL" ]; then
         _is_muted() { "$_AUDIO_TOOL" is-muted; }
         _unmute()   { "$_AUDIO_TOOL" unmute 2>/dev/null; }
@@ -235,7 +235,7 @@ if [ "${SPEAK11_MUTE_CHECKED:-}" != "1" ]; then
         _unmute()   { osascript -e 'set volume without output muted' 2>/dev/null; }
     fi
     if _is_muted; then
-        mute_result=$(osascript -e 'button returned of (display dialog "Your Mac is muted." with title "Speak11" buttons {"Cancel", "Unmute & Play"} default button "Unmute & Play" with icon caution)' 2>/dev/null) || exit 0
+        mute_result=$(osascript -e 'button returned of (display dialog "Your Mac is muted." with title "Quoth" buttons {"Cancel", "Unmute & Play"} default button "Unmute & Play" with icon caution)' 2>/dev/null) || exit 0
         if [ "$mute_result" = "Unmute & Play" ]; then
             _unmute
         fi
@@ -248,7 +248,7 @@ printf '%s' "$TEXT" > "$TEXT_FILE"
 # ── Preflight checks ───────────────────────────────────────────────
 if [ "$TTS_BACKEND" = "elevenlabs" ]; then
     if [ -z "$ELEVENLABS_API_KEY" ]; then
-        osascript -e 'display dialog "ElevenLabs API key not found." & return & return & "Run install.command to store your key, or set the ELEVENLABS_API_KEY environment variable." with title "Speak11" buttons {"OK"} default button "OK" with icon caution'
+        osascript -e 'display dialog "ElevenLabs API key not found." & return & return & "Run install.command to store your key, or set the ELEVENLABS_API_KEY environment variable." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
         exit 1
     fi
 fi
@@ -294,9 +294,9 @@ trap cleanup EXIT
 trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 
-# Trace helper: high-resolution timestamp to stderr when SPEAK11_TRACE is set.
+# Trace helper: high-resolution timestamp to stderr when QUOTH_TRACE is set.
 _trace() {
-    [ -n "$SPEAK11_TRACE" ] || return 0
+    [ -n "$QUOTH_TRACE" ] || return 0
     printf 'TRACE %-16s %s\n' "$1" \
         "$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f", time')" >&2
 }
@@ -339,9 +339,9 @@ for p in parts:
 # memory for near-instant response.  Falls back to direct invocation if
 # the daemon is unavailable.
 
-LOG_FILE="$HOME/.local/share/speak11/tts.log"
+LOG_FILE="$HOME/.local/share/quoth/tts.log"
 mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
-TTS_SOCK="${TTS_SOCK:-$HOME/.local/share/speak11/tts.sock}"
+TTS_SOCK="${TTS_SOCK:-$HOME/.local/share/quoth/tts.sock}"
 
 # Start the TTS daemon if not already running.
 # The daemon uses flock internally — if another daemon is already running,
@@ -435,7 +435,7 @@ run_local_tts() {
     # Sets caller's `audio_file` on success via dynamic scoping.
     _daemon_request_bg() {
         local _req_out
-        _req_out=$(mktemp "${TMPDIR:-/tmp/}speak11_req_XXXXXXXXXX") || return 1
+        _req_out=$(mktemp "${TMPDIR:-/tmp/}quoth_req_XXXXXXXXXX") || return 1
         _SOCK="$TTS_SOCK" _VOICE="${LOCAL_VOICE:-bf_lily}" \
             _SPEED="$LOCAL_SPEED" _LANG="${LOCAL_VOICE:0:1}" \
             tts_daemon_request > "$_req_out" 2>> "$LOG_FILE" &
@@ -470,20 +470,20 @@ run_local_tts() {
 
     # Fallback: direct invocation (cold start, slow but reliable)
     echo "daemon unavailable, falling back to direct invocation" >> "$LOG_FILE" 2>/dev/null
-    TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp/}speak11_tts_XXXXXXXXXX")
+    TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp/}quoth_tts_XXXXXXXXXX")
     (cd "$TMP_DIR" && "$PY" -m mlx_audio.tts.generate \
         --model mlx-community/Kokoro-82M-bf16 \
         --text "$TEXT" \
         --voice "${LOCAL_VOICE:-bf_lily}" \
         --speed "$LOCAL_SPEED" \
         --lang_code "${LOCAL_VOICE:0:1}" \
-        --file_prefix speak11 \
+        --file_prefix quoth \
         --audio_format wav \
         --join_audio 2>> "$LOG_FILE") &
     _DAEMON_PID=$!
     wait "$_DAEMON_PID" 2>/dev/null
     _DAEMON_PID=""
-    TMP_FILE="$TMP_DIR/speak11.wav"
+    TMP_FILE="$TMP_DIR/quoth.wav"
     [ -s "$TMP_FILE" ]
 }
 
@@ -499,7 +499,7 @@ play_audio() {
         read -r _duration <&8   # blocks ~1ms (duration line)
         _AUDIO_PLAYING=true
     else
-        # Fallback: afplay (when speak11-audio is unavailable)
+        # Fallback: afplay (when quoth-audio is unavailable)
         local duration
         if [[ "$TMP_FILE" == *.wav ]]; then
             duration=$(wav_duration "$TMP_FILE" 2>/dev/null)
@@ -556,7 +556,7 @@ run_elevenlabs_tts() {
         return 1
     fi
 
-    TMP_FILE=$(mktemp "${TMPDIR:-/tmp/}speak11_tts_XXXXXXXXXX")
+    TMP_FILE=$(mktemp "${TMPDIR:-/tmp/}quoth_tts_XXXXXXXXXX")
     [ -z "$TMP_FILE" ] || [ ! -f "$TMP_FILE" ] && return 1
 
     local code_file="${TMP_FILE}.code"
@@ -599,10 +599,10 @@ _BASE_EPOCH=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.3f", time')
 _BASE_SECONDS=$SECONDS
 
 # Start persistent audio queue player (eliminates ~1s afplay overhead per sentence).
-# Falls back to afplay if speak11-audio is unavailable or SPEAK11_NO_QUEUE_PLAYER is set.
-if [ -x "$_AUDIO_TOOL" ] && [ -z "$SPEAK11_NO_QUEUE_PLAYER" ]; then
-    _AUDIO_IN="${TMPDIR:-/tmp}/speak11_ain_$$"
-    _AUDIO_OUT="${TMPDIR:-/tmp}/speak11_aout_$$"
+# Falls back to afplay if quoth-audio is unavailable or QUOTH_NO_QUEUE_PLAYER is set.
+if [ -x "$_AUDIO_TOOL" ] && [ -z "$QUOTH_NO_QUEUE_PLAYER" ]; then
+    _AUDIO_IN="${TMPDIR:-/tmp}/quoth_ain_$$"
+    _AUDIO_OUT="${TMPDIR:-/tmp}/quoth_aout_$$"
     mkfifo "$_AUDIO_IN" "$_AUDIO_OUT"
     "$_AUDIO_TOOL" play-queue < "$_AUDIO_IN" > "$_AUDIO_OUT" &
     _AUDIO_PLAYER_PID=$!
@@ -633,7 +633,7 @@ if [ "$TTS_BACKEND" = "local" ]; then
         _ok=$?
         _trace "gen_done"
         if $_FIRST && [ $_ok -ne 0 ]; then
-            osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Speak11 installer to repair the local TTS setup." with title "Speak11" buttons {"OK"} default button "OK" with icon caution'
+            osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
             exit 1
         fi
         if [ $_ok -eq 0 ]; then
@@ -688,10 +688,10 @@ else
                     wait_audio
                     exit 0
                 fi
-                osascript -e 'display dialog "Could not reach ElevenLabs, and local TTS also failed." & return & return & "The Kokoro model may need to download first — try again while online." with title "Speak11" buttons {"OK"} default button "OK" with icon caution'
+                osascript -e 'display dialog "Could not reach ElevenLabs, and local TTS also failed." & return & return & "The Kokoro model may need to download first — try again while online." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
                 exit 1
             fi
-            osascript -e 'display dialog "Could not reach ElevenLabs." & return & return & "Check your internet connection, or install local TTS for offline use." with title "Speak11" buttons {"OK"} default button "OK" with icon caution'
+            osascript -e 'display dialog "Could not reach ElevenLabs." & return & return & "Check your internet connection, or install local TTS for offline use." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
             exit 1
         fi
 
@@ -704,14 +704,14 @@ else
                     wait_audio
                     exit 0
                 fi
-                osascript -e 'display dialog "ElevenLabs quota exceeded, and local TTS also failed." & return & return & "Re-run the Speak11 installer to repair the local TTS setup." with title "Speak11" buttons {"OK"} default button "OK" with icon caution'
+                osascript -e 'display dialog "ElevenLabs quota exceeded, and local TTS also failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
                 exit 1
             fi
             if [ "$(uname -m)" = "arm64" ]; then
-                QUOTA_RESULT=$(osascript -e 'button returned of (display dialog "You'\''ve hit your ElevenLabs quota." & return & return & "Install mlx-audio for free local TTS, or upgrade your ElevenLabs plan." with title "Speak11" buttons {"Not Now", "Install Local TTS"} default button "Install Local TTS" with icon caution)' 2>/dev/null || true)
+                QUOTA_RESULT=$(osascript -e 'button returned of (display dialog "You'\''ve hit your ElevenLabs quota." & return & return & "Install mlx-audio for free local TTS, or upgrade your ElevenLabs plan." with title "Quoth" buttons {"Not Now", "Install Local TTS"} default button "Install Local TTS" with icon caution)' 2>/dev/null || true)
                 if [ "$QUOTA_RESULT" = "Install Local TTS" ]; then
                     if bash "$SCRIPT_DIR/install-local.sh" 2>/dev/null; then
-                        osascript -e 'display dialog "Local TTS installed and ready." & return & return & "Future requests will fall back to local when ElevenLabs is unavailable." with title "Speak11" buttons {"OK"} default button "OK"' 2>/dev/null
+                        osascript -e 'display dialog "Local TTS installed and ready." & return & return & "Future requests will fall back to local when ElevenLabs is unavailable." with title "Quoth" buttons {"OK"} default button "OK"' 2>/dev/null
                         rm -f "$TMP_FILE"; TMP_FILE=""
                         if run_local_tts; then
                             play_audio
@@ -719,7 +719,7 @@ else
                             exit 0
                         fi
                     else
-                        osascript -e 'display dialog "Could not install local TTS." & return & return & "An internet connection is required for the first install.\nPlease check your connection and try again." with title "Speak11" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null
+                        osascript -e 'display dialog "Could not install local TTS." & return & return & "An internet connection is required for the first install.\nPlease check your connection and try again." with title "Quoth" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null
                     fi
                 fi
                 exit 1
@@ -731,7 +731,7 @@ else
             SAFE_ERROR=$(cat "$TMP_FILE" 2>/dev/null \
                 | head -c 300 \
                 | tr -d '\000-\037"\\')
-            osascript -e "display dialog \"ElevenLabs API error (HTTP ${HTTP_CODE}):\" & return & return & \"${SAFE_ERROR:-Unknown error}\" with title \"Speak11\" buttons {\"OK\"} default button \"OK\" with icon caution"
+            osascript -e "display dialog \"ElevenLabs API error (HTTP ${HTTP_CODE}):\" & return & return & \"${SAFE_ERROR:-Unknown error}\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon caution"
             exit 1
         fi
     fi

@@ -16,7 +16,7 @@
 
 ### Infrastructure
 
-- `install-local.sh` now installs `mlx-lm` alongside `mlx-audio` and restricts the Python search to 3.10–3.12 (mlx is incompatible with 3.13+). The AI-cleanup model is **opt-in** — it downloads the first time you enable AI Cleanup, not during install (set `SPEAK11_PREFETCH_LLM=1` to pre-fetch).
+- `install-local.sh` now installs `mlx-lm` alongside `mlx-audio` and restricts the Python search to 3.10–3.12 (mlx is incompatible with 3.13+). The AI-cleanup model is **opt-in** — it downloads the first time you enable AI Cleanup, not during install (set `QUOTH_PREFETCH_LLM=1` to pre-fetch).
 - Test suite: added an `llm cleanup` section (file/compile, sanity-guard, disabled-passthrough, wiring, and installer checks).
 
 ## v1.1.0
@@ -29,7 +29,7 @@
 
 ### New features
 
-- **Audio queue player** (`speak11-audio.swift`): gapless sentence playback via `AVAudioPlayer` queue with `CoreAudio` mute detection, replacing the old afplay-per-sentence approach
+- **Audio queue player** (`quoth-audio.swift`): gapless sentence playback via `AVAudioPlayer` queue with `CoreAudio` mute detection, replacing the old afplay-per-sentence approach
 - **Sentence pause**: configurable inter-sentence silence (0--1000+ ms) that scales inversely with playback speed; free-form input from the menu bar
 - **Text normalizer** (`normalize.py`): 1200-line preprocessor with general and domain-specific rules:
   - *General*: currency (`$1.5M` reads as "1.5 million dollars"), abbreviations (`e.g.`, `i.e.`, `et al.`), math symbols (`±`, `×`, `∞`), Unicode cleanup via ftfy

@@ -1,17 +1,17 @@
 #!/bin/bash
-# install-local.sh — Install mlx-audio for local TTS in Speak11
+# install-local.sh — Install mlx-audio for local TTS in Quoth
 #
-# Creates a Python venv at ~/.local/share/speak11/venv with mlx-audio and
+# Creates a Python venv at ~/.local/share/quoth/venv with mlx-audio and
 # all dependencies.  Requires Python 3.10+ — if none is found on the system,
 # a standalone build is downloaded automatically.
 #
 # Called by install.command (during setup), speak.sh (on quota hit), or the
 # menu bar settings app (when selecting a backend that needs local TTS).
-# Updates ~/.config/speak11/config to reflect the new backend.
+# Updates ~/.config/quoth/config to reflect the new backend.
 
 set -eo pipefail
 
-VENV_DIR="${VENV_DIR:-$HOME/.local/share/speak11/venv}"
+VENV_DIR="${VENV_DIR:-$HOME/.local/share/quoth/venv}"
 
 # ── Apple Silicon check ──────────────────────────────────────────
 if [ "$(uname -m)" != "arm64" ]; then
@@ -52,7 +52,7 @@ find_python() {
 # ── Download standalone Python ────────────────────────────────────
 # If no system Python 3.10+ exists, fetch a standalone build from
 # python-build-standalone (Astral).  ~17 MB download, ~80 MB extracted.
-STANDALONE_DIR="$HOME/.local/share/speak11/python"
+STANDALONE_DIR="$HOME/.local/share/quoth/python"
 STANDALONE_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20260211/cpython-3.12.12+20260211-aarch64-apple-darwin-install_only.tar.gz"
 STANDALONE_SHA256="20d98bd10cf59e3c16dc4e44b57be351b250fc1089e95b2839f440f79413ed47"
 
@@ -69,7 +69,7 @@ download_python() {
 
     echo "Downloading standalone Python 3.12…" >&2
     local tmp_tar
-    tmp_tar=$(mktemp /tmp/speak11-python-XXXXXX)
+    tmp_tar=$(mktemp /tmp/quoth-python-XXXXXX)
 
     if ! curl -fSL --progress-bar -o "$tmp_tar" "$STANDALONE_URL"; then
         rm -f "$tmp_tar"
@@ -177,9 +177,9 @@ fi
 # ── Download AI cleanup model (opt-in) ───────────────────────────
 # The ~2.8 GB AI-cleanup model is OPT-IN: it is NOT pulled when you install
 # local TTS.  It downloads lazily the first time AI Cleanup is enabled (the
-# llm_server daemon fetches it).  Set SPEAK11_PREFETCH_LLM=1 to pre-fetch it
+# llm_server daemon fetches it).  Set QUOTH_PREFETCH_LLM=1 to pre-fetch it
 # here instead.  Gated to the real install dir so the test dev venv never pulls it.
-if [ "${SPEAK11_PREFETCH_LLM:-0}" = "1" ] && [ "$VENV_DIR" = "$HOME/.local/share/speak11/venv" ]; then
+if [ "${QUOTH_PREFETCH_LLM:-0}" = "1" ] && [ "$VENV_DIR" = "$HOME/.local/share/quoth/venv" ]; then
     LLM_MODEL_ID="${LLM_MODEL:-mlx-community/gemma-3-4b-it-qat-4bit}"
     if ! "$VENV_DIR/bin/python3" -c "from huggingface_hub import try_to_load_from_cache; assert try_to_load_from_cache('$LLM_MODEL_ID', 'config.json') is not None" 2>/dev/null; then
         echo "Downloading AI cleanup model ($LLM_MODEL_ID, ~2.8 GB)…"
@@ -198,8 +198,8 @@ if [ "${SPEAK11_PREFETCH_LLM:-0}" = "1" ] && [ "$VENV_DIR" = "$HOME/.local/share
 fi
 
 # ── Update config (skip for dev/test venvs) ──────────────────────
-if [ "$VENV_DIR" = "$HOME/.local/share/speak11/venv" ]; then
-    _CONFIG="$HOME/.config/speak11/config"
+if [ "$VENV_DIR" = "$HOME/.local/share/quoth/venv" ]; then
+    _CONFIG="$HOME/.config/quoth/config"
     mkdir -p "$(dirname "$_CONFIG")"
 
     if [ -f "$_CONFIG" ]; then

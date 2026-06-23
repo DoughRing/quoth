@@ -1,5 +1,5 @@
 #!/bin/bash
-# test.sh — Test suite for Speak11
+# test.sh — Test suite for Quoth
 #
 # Usage:
 #   bash tests/test.sh                    # all tests (Swift compile included)
@@ -12,7 +12,7 @@ set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SPEAK_SH="$SCRIPT_DIR/speak.sh"
-SETTINGS_SWIFT="$SCRIPT_DIR/Speak11.swift"
+SETTINGS_SWIFT="$SCRIPT_DIR/Quoth.swift"
 FAST=false
 FILTER=""
 
@@ -32,7 +32,7 @@ FAIL=0
 _SKIP_SECTION=false
 
 # Isolate tests from any real running TTS daemon
-export TTS_SOCK="/tmp/speak11_test_nosock_$$"
+export TTS_SOCK="/tmp/quoth_test_nosock_$$"
 
 # ── Dev venv (repo-local, gitignored, survives uninstall) ─────
 # Mirrors a full install: runs install-local.sh + adds pylatexenc.
@@ -327,7 +327,7 @@ printf '#!/bin/bash\nexit 1\n' > "$_STUBS/python3"
 chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/curl" "$_STUBS/python3"
 
 check_exit "auto + no API key + no local TTS → exits 1" 1 \
-    bash -c 'echo "hello world" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" ELEVENLABS_API_KEY="" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello world" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" ELEVENLABS_API_KEY="" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 rm -rf "$_STUBS"
 
@@ -367,7 +367,7 @@ check "bash syntax valid" "0" "$(bash -n "$SCRIPT_DIR/uninstall.command" 2>/dev/
 
 # ── 10. Swift source structure ────────────────────────────────────
 
-section "Speak11.swift structure"
+section "Quoth.swift structure"
 
 # Respeak support methods
 check "Swift: handleHotkey method exists" \
@@ -408,7 +408,7 @@ check "Swift: pickVoice calls scheduleRespeak" \
 
 # ── 11. Swift compile (slow ~15s) ────────────────────────────────
 
-section "Speak11.swift compile"
+section "Quoth.swift compile"
 
 if $FAST; then
     printf "  SKIP  (--fast mode)\n"
@@ -465,16 +465,16 @@ check "env var overrides config local voice" \
 
 rm -f "$TMPCONF"
 
-# ── 12. PID file uses speak11_tts prefix ─────────────────────────
+# ── 12. PID file uses quoth_tts prefix ─────────────────────────
 
 section "PID file prefix"
 
-check "speak.sh uses speak11_tts.pid" \
-    "yes" "$(grep -q 'speak11_tts\.pid' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh uses quoth_tts.pid" \
+    "yes" "$(grep -q 'quoth_tts\.pid' "$SPEAK_SH" && echo "yes" || echo "no")"
 check "speak.sh does not use elevenlabs_tts.pid" \
     "yes" "$(! grep -q 'elevenlabs_tts\.pid' "$SPEAK_SH" && echo "yes" || echo "no")"
-check "speak.sh uses speak11_tts_ temp file prefix" \
-    "yes" "$(grep -q 'speak11_tts_' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh uses quoth_tts_ temp file prefix" \
+    "yes" "$(grep -q 'quoth_tts_' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # ── 13. API key guard skipped for local backend ──────────────────
 
@@ -489,7 +489,7 @@ cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
 done
@@ -498,7 +498,7 @@ PYSTUB
 chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/afplay" "$_STUBS/python3"
 
 check_exit "TTS_BACKEND=local with no API key → exits 0 (key not needed)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local LOCAL_VOICE=af_heart SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 rm -rf "$_STUBS"
 
@@ -532,7 +532,7 @@ cat > "$_STUBS/python3" << STUB
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
         touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -544,7 +544,7 @@ chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/afplay" "$_STUBS/curl" 
 
 # Test: local backend routes to mlx_audio, not curl
 rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
 check "local backend → curl NOT called" \
     "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 check "local backend → mlx_audio called" \
@@ -552,7 +552,7 @@ check "local backend → mlx_audio called" \
 
 # Test: auto backend (with API key) routes to curl, not mlx_audio
 rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
 check "auto backend (key) → curl called" \
     "yes" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 check "auto backend (key) → mlx_audio NOT called" \
@@ -592,7 +592,7 @@ printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
 printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
 chmod +x "$_STUBS"/*
 
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
 
 # The 429 handler should show a special dialog offering to install local TTS,
 # not just the generic error dialog (which also happens to contain "quota" from
@@ -614,7 +614,7 @@ CURLSTUB
 chmod +x "$_STUBS/curl"
 
 check_exit "HTTP 401 → exits 1 (normal error, not quota)" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 check "HTTP 401 → dialog does NOT offer local TTS install" \
     "no" "$(grep -qi 'Install Local TTS' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
@@ -649,7 +649,7 @@ PYSTUB
 chmod +x "$_STUBS"/*
 
 check_exit "local TTS generation failure → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 # Check that the dialog specifically mentions local/generation failure, not just any dialog
 check "local TTS failure → error dialog mentions generation" \
@@ -694,7 +694,7 @@ cat > "$_STUBS/python3" << STUB
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
         touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -707,7 +707,7 @@ chmod +x "$_STUBS"/*
 # Test: 429 + both installed → silent fallback to local (no dialog)
 rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
 check_exit "429 + both installed → exits 0 (silent fallback)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "429 + both → local TTS called as fallback" \
     "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
 check "429 + both → no dialog shown (silent)" \
@@ -719,7 +719,7 @@ printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"   # exit 7 = connection refused
 chmod +x "$_STUBS/curl"
 
 check_exit "network failure + both installed → exits 0 (silent fallback)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "network failure + both → local TTS called as fallback" \
     "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
 
@@ -750,7 +750,7 @@ CURLSTUB
 chmod +x "$_STUBS/curl"
 
 check_exit "429 + both + local fails → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "429 + both + local fails → error dialog shown" \
     "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
 
@@ -760,14 +760,14 @@ printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"
 chmod +x "$_STUBS/curl"
 
 check_exit "network failure + both + local fails → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "network failure + both + local fails → error dialog shown" \
     "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
 
 # Test: network failure + elevenlabs only → error dialog, not fallback
 rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
 check_exit "network failure + elevenlabs only → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=elevenlabs SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "network failure + elevenlabs only → error dialog shown" \
     "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
 check "network failure + elevenlabs only → no fallback to local" \
@@ -804,9 +804,9 @@ check "speak.sh defines play_audio function" \
 
 # Verify TEXT_FILE and STATUS_FILE paths are defined
 check "speak.sh defines TEXT_FILE path" \
-    "yes" "$(grep -q 'TEXT_FILE=.*speak11_text' "$SPEAK_SH" && echo "yes" || echo "no")"
+    "yes" "$(grep -q 'TEXT_FILE=.*quoth_text' "$SPEAK_SH" && echo "yes" || echo "no")"
 check "speak.sh defines STATUS_FILE path" \
-    "yes" "$(grep -q 'STATUS_FILE=.*speak11_status' "$SPEAK_SH" && echo "yes" || echo "no")"
+    "yes" "$(grep -q 'STATUS_FILE=.*quoth_status' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # Verify TEXT_FILE is written after text acquisition
 check "speak.sh writes TEXT_FILE" \
@@ -846,21 +846,21 @@ printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
 chmod +x "$_STUBS"/*
 
 echo "Hello world. This is a test sentence." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
 check "TEXT_FILE created with piped text" \
-    "Hello world. This is a test sentence." "$(cat "$_TESTTMP/speak11_text" 2>/dev/null)"
+    "Hello world. This is a test sentence." "$(cat "$_TESTTMP/quoth_text" 2>/dev/null)"
 
 check "STATUS_FILE created" \
-    "yes" "$([ -f "$_TESTTMP/speak11_status" ] && echo "yes" || echo "no")"
+    "yes" "$([ -f "$_TESTTMP/quoth_status" ] && echo "yes" || echo "no")"
 
 check "STATUS_FILE has four lines (epoch, duration, offset, len)" \
-    "4" "$([ -f "$_TESTTMP/speak11_status" ] && wc -l < "$_TESTTMP/speak11_status" | tr -d ' ' || echo "0")"
+    "4" "$([ -f "$_TESTTMP/quoth_status" ] && wc -l < "$_TESTTMP/quoth_status" | tr -d ' ' || echo "0")"
 
 # First line should be a recent epoch timestamp (within last 60 seconds)
 # Epoch may be fractional (e.g. 1741234567.890) — truncate to integer for arithmetic
-_STATUS_EPOCH=$(head -1 "$_TESTTMP/speak11_status" 2>/dev/null || echo "0")
+_STATUS_EPOCH=$(head -1 "$_TESTTMP/quoth_status" 2>/dev/null || echo "0")
 _STATUS_EPOCH=${_STATUS_EPOCH%%.*}
 _NOW_EPOCH=$(date +%s)
 _EPOCH_DIFF=$(( ${_NOW_EPOCH:-0} - ${_STATUS_EPOCH:-0} ))
@@ -869,7 +869,7 @@ check "STATUS_FILE epoch is recent (within 60s)" \
 
 # Second line should be the duration from afinfo stub
 check "STATUS_FILE contains audio duration" \
-    "5.000000" "$([ -f "$_TESTTMP/speak11_status" ] && sed -n '2p' "$_TESTTMP/speak11_status" || echo "none")"
+    "5.000000" "$([ -f "$_TESTTMP/quoth_status" ] && sed -n '2p' "$_TESTTMP/quoth_status" || echo "none")"
 
 rm -rf "$_STUBS" "$_TESTTMP"
 
@@ -888,7 +888,7 @@ cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
 done
@@ -897,13 +897,13 @@ PYSTUB
 chmod +x "$_STUBS"/*
 
 echo "Local TTS test sentence." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart SPEAK11_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
 check "local backend: TEXT_FILE created" \
-    "Local TTS test sentence." "$(cat "$_TESTTMP/speak11_text" 2>/dev/null)"
+    "Local TTS test sentence." "$(cat "$_TESTTMP/quoth_text" 2>/dev/null)"
 check "local backend: STATUS_FILE created" \
-    "yes" "$([ -f "$_TESTTMP/speak11_status" ] && echo "yes" || echo "no")"
+    "yes" "$([ -f "$_TESTTMP/quoth_status" ] && echo "yes" || echo "no")"
 
 rm -rf "$_STUBS" "$_TESTTMP"
 
@@ -945,7 +945,7 @@ cat > "$_STUBS/python3" << STUB
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
         touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -956,7 +956,7 @@ chmod +x "$_STUBS"/*
 
 # Test: auto + API key → ElevenLabs
 rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
 check "auto + API key → curl called (ElevenLabs)" \
     "yes" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 check "auto + API key → mlx_audio NOT called" \
@@ -966,7 +966,7 @@ check "auto + API key → mlx_audio NOT called" \
 rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
 printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
 chmod +x "$_STUBS/security"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
 check "auto + no API key → curl NOT called" \
     "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 check "auto + no API key → mlx_audio called (local)" \
@@ -975,7 +975,7 @@ check "auto + no API key → mlx_audio called (local)" \
 # Test: auto + no API key → exits 0 (no error dialog)
 rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
 check_exit "auto + no API key → exits 0 (silent local)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 rm -rf "$_STUBS"
 
@@ -1010,7 +1010,7 @@ cat > "$_STUBS/python3" << STUB
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
         touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -1021,7 +1021,7 @@ chmod +x "$_STUBS"/*
 
 rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
 check_exit "auto + network failure → exits 0 (falls back)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "auto + network failure → local TTS called" \
     "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
 check "auto + network failure → no dialog (silent)" \
@@ -1041,7 +1041,7 @@ CURLSTUB
 chmod +x "$_STUBS/curl"
 
 check_exit "auto + 429 → exits 0 (falls back)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 check "auto + 429 → local TTS called" \
     "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
 
@@ -1079,7 +1079,7 @@ for arg in "\$@"; do
             fi
             prev="\$a"
         done
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
 done
@@ -1088,14 +1088,14 @@ PYSTUB
 chmod +x "$_STUBS"/*
 
 # Test with American voice → should derive lang_code "a"
-echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart SPEAK11_NO_QUEUE_PLAYER=1 \
+echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 check "af_heart → lang_code 'a'" \
     "a" "$(cat "$_TESTTMP/captured_lang" 2>/dev/null)"
 
 # Test with British voice → should derive lang_code "b"
 rm -f "$_TESTTMP/captured_lang"
-echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=bf_emma SPEAK11_NO_QUEUE_PLAYER=1 \
+echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=bf_emma QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 check "bf_emma → lang_code 'b'" \
     "b" "$(cat "$_TESTTMP/captured_lang" 2>/dev/null)"
@@ -1305,7 +1305,7 @@ check "uses softwareupdate --install to update CLT" \
 
 # Structural: uses xcrun swiftc (not bare swiftc) for compilation
 check "uses xcrun swiftc for compilation" \
-    "yes" "$(grep -q 'xcrun swiftc.*Speak11.swift' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+    "yes" "$(grep -q 'xcrun swiftc.*Quoth.swift' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
 # Structural: logs errors to install.log instead of /dev/null
 check "swiftc stderr goes to log file" \
@@ -1442,10 +1442,10 @@ check "§3: admin password prompt has 'with prompt'" \
 
 # §4: Single-instance guard using mkdir lock
 check "§4: single-instance lock directory created" \
-    "yes" "$(grep -q 'mkdir.*\$_LOCKDIR\|mkdir.*speak11_install' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+    "yes" "$(grep -q 'mkdir.*\$_LOCKDIR\|mkdir.*quoth_install' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
 check "§4: lock directory cleaned up in cleanup/trap" \
-    "yes" "$(grep -q 'rm.*\$_LOCKDIR\|rm.*speak11_install' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+    "yes" "$(grep -q 'rm.*\$_LOCKDIR\|rm.*quoth_install' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
 check "§4: stale lock detected via PID check" \
     "yes" "$(grep -q 'kill -0.*holder\|cat.*lock.*pid' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
@@ -1532,11 +1532,11 @@ check "§14: uninstall.command copied to install dir" \
 
 # §16: Login item check before adding (no duplicates)
 check "§16: login item checked before adding" \
-    "yes" "$(grep -q 'login item.*Speak11\|every login item' "$SCRIPT_DIR/install.command" \
+    "yes" "$(grep -q 'login item.*Quoth\|every login item' "$SCRIPT_DIR/install.command" \
         && grep 'login item' "$SCRIPT_DIR/install.command" | grep -q 'get\|name of\|count\|exists' && echo "yes" || echo "no")"
 
 # §4 simulation: mkdir lock atomicity
-_LOCKDIR=$(mktemp -d)/speak11_install.lock
+_LOCKDIR=$(mktemp -d)/quoth_install.lock
 mkdir "$_LOCKDIR" 2>/dev/null
 echo "$$" > "$_LOCKDIR/pid"
 # Second attempt should fail
@@ -1711,7 +1711,7 @@ VENV_PY="$DEV_VENV/bin/python3"
 if [ "${1:-}" = "--fast" ] || [ ! -x "$VENV_PY" ]; then
     printf "  %s  %s\n" "SKIP" "local TTS: venv not installed or --fast mode"
 else
-    _TTS_TMPD=$(mktemp -d /tmp/speak11_test_tts_XXXXXXXXXX)
+    _TTS_TMPD=$(mktemp -d /tmp/quoth_test_tts_XXXXXXXXXX)
     _tts_ok="no"
     if (cd "$_TTS_TMPD" && "$VENV_PY" -m mlx_audio.tts.generate \
             --model mlx-community/Kokoro-82M-bf16 \
@@ -1719,13 +1719,13 @@ else
             --voice af_heart \
             --speed 1.00 \
             --lang_code a \
-            --file_prefix speak11 \
+            --file_prefix quoth \
             --audio_format wav \
-            --join_audio >/dev/null 2>&1) && [ -s "$_TTS_TMPD/speak11.wav" ]; then
+            --join_audio >/dev/null 2>&1) && [ -s "$_TTS_TMPD/quoth.wav" ]; then
         _tts_ok="yes"
     fi
     rm -rf "$_TTS_TMPD"
-    check "local TTS generates speak11.wav" "yes" "$_tts_ok"
+    check "local TTS generates quoth.wav" "yes" "$_tts_ok"
 
     # EspeakFallback must be active (phonemizer-fork + espeakng_loader).
     # Without it, out-of-vocabulary words like proper nouns are silently dropped.
@@ -1822,16 +1822,16 @@ check "uninstall.command: removes tts_server.py" \
 check "uninstall.command: removes install-local.sh" \
     "yes" "$(grep -q 'install-local.sh' "$SCRIPT_DIR/uninstall.command" && echo "yes" || echo "no")"
 
-check "Speak11.swift: startTTSDaemon method" \
+check "Quoth.swift: startTTSDaemon method" \
     "yes" "$(grep -q 'startTTSDaemon' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: stopTTSDaemon method" \
+check "Quoth.swift: stopTTSDaemon method" \
     "yes" "$(grep -q 'stopTTSDaemon' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: applicationWillTerminate stops daemon" \
+check "Quoth.swift: applicationWillTerminate stops daemon" \
     "yes" "$(grep -q 'applicationWillTerminate' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: applicationWillTerminate kills current process" \
+check "Quoth.swift: applicationWillTerminate kills current process" \
     "yes" "$(awk '/applicationWillTerminate/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'killCurrentProcess' && echo "yes" || echo "no")"
 
 # ── 35. Per-backend speed settings ──────────────────────────────
@@ -1856,16 +1856,16 @@ check "speak.sh: local TTS uses LOCAL_SPEED" \
 check "speak.sh: no hard exit for missing python3" \
     "0" "$(grep -c 'command -v python3.*exit 1' "$SPEAK_SH" || true)"
 
-check "Speak11.swift: localSpeed config field" \
+check "Quoth.swift: localSpeed config field" \
     "yes" "$(grep -q 'localSpeed' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: pickLocalSpeed handler" \
+check "Quoth.swift: pickLocalSpeed handler" \
     "yes" "$(grep -q 'pickLocalSpeed' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: LOCAL_SPEED in config save" \
+check "Quoth.swift: LOCAL_SPEED in config save" \
     "yes" "$(grep -q 'LOCAL_SPEED' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: default local voice is bf_lily" \
+check "Quoth.swift: default local voice is bf_lily" \
     "yes" "$(grep -q 'bf_lily' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
 check "speak.sh: default local voice is bf_lily" \
@@ -1936,8 +1936,8 @@ check "tts_server.py: client threads are daemon threads" \
 
 section "Orphaned temp dir cleanup"
 
-check "tts_server.py: cleans up speak11_tts_ temp dirs on startup" \
-    "yes" "$(grep -q 'speak11_tts_' "$TTS_SERVER" && grep -q 'shutil.rmtree' "$TTS_SERVER" && echo "yes" || echo "no")"
+check "tts_server.py: cleans up quoth_tts_ temp dirs on startup" \
+    "yes" "$(grep -q 'quoth_tts_' "$TTS_SERVER" && grep -q 'shutil.rmtree' "$TTS_SERVER" && echo "yes" || echo "no")"
 
 # ── 37. Unicode sanitization ────────────────────────────────────
 
@@ -2562,7 +2562,7 @@ check "run_local_tts: fallback to direct mlx invocation" \
 
 section "Functional: toggle and rapid invocation"
 
-_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/speak11_test_XXXXXXXXXX")
+_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/quoth_test_XXXXXXXXXX")
 
 # Simulate toggle: PID file with running process → kills children + parent
 (
@@ -2571,7 +2571,7 @@ _TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/speak11_test_XXXXXXXXXX")
     sleep 30 &
     _SIM_PID=$!
 
-    _PID_FILE="$_TESTTMP/speak11_tts.pid"
+    _PID_FILE="$_TESTTMP/quoth_tts.pid"
     echo "$_SIM_PID" > "$_PID_FILE"
 
     # New invocation: read PID, kill children first, then parent
@@ -2595,7 +2595,7 @@ check "toggle kills previous process" \
 
 # Simulate stale PID (process not running) → clean up and proceed
 (
-    _PID_FILE="$_TESTTMP/speak11_tts2.pid"
+    _PID_FILE="$_TESTTMP/quoth_tts2.pid"
     echo "99999999" > "$_PID_FILE"  # PID that doesn't exist
     if [ -f "$_PID_FILE" ]; then
         OLD_PID=$(cat "$_PID_FILE" 2>/dev/null)
@@ -2613,7 +2613,7 @@ check "stale PID file: cleaned up, no kill sent" \
 # Rapid triple-invoke: B kills A (with pkill+wait), C sees no PID file
 (
     set +e  # match speak.sh behavior (no set -e)
-    _PID_FILE="$_TESTTMP/speak11_tts3.pid"
+    _PID_FILE="$_TESTTMP/quoth_tts3.pid"
 
     # Instance A: starts running
     sleep 30 &
@@ -2649,7 +2649,7 @@ rm -rf "$_TESTTMP"
 
 section "Functional: cleanup on signal"
 
-_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/speak11_test_XXXXXXXXXX")
+_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/quoth_test_XXXXXXXXXX")
 
 # Simulate cleanup behavior: SIGTERM kills PLAY_PID and removes files
 (
@@ -2708,7 +2708,7 @@ rm -rf "$_TESTTMP"
 
 section "Functional: pipeline overlap simulation"
 
-_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/speak11_test_XXXXXXXXXX")
+_TESTTMP=$(mktemp -d "${TMPDIR:-/tmp}/quoth_test_XXXXXXXXXX")
 
 # Simulate pipeline: generate, play, generate overlapping, wait, play
 (
@@ -2806,7 +2806,7 @@ check "daemon: error response sent to client on failure" \
 
 section "Simulation: local pipeline with fake TTS"
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 _SIM_LOG="$_SIMDIR/play.log"
 _SIM_STATUS="$_SIMDIR/status"
 _SIM_PIDFILE="$_SIMDIR/tts.pid"
@@ -2864,8 +2864,8 @@ for p in parts:
 # Fake run_local_tts: creates a WAV file (just text content for verification)
 run_local_tts() {
     _GEN_COUNT=$((_GEN_COUNT + 1))
-    TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_gen_XXXXXXXXXX")
-    TMP_FILE="$TMP_DIR/speak11.wav"
+    TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_gen_XXXXXXXXXX")
+    TMP_FILE="$TMP_DIR/quoth.wav"
     printf '%s' "$TEXT" > "$TMP_FILE"
     # Simulate generation time (10ms)
     sleep 0.01
@@ -2978,7 +2978,7 @@ rm -rf "$_SIMDIR"
 
 section "Simulation: cloud pipeline with fake curl"
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 _SIM_LOG="$_SIMDIR/play.log"
 
 # Create a fake cloud TTS driver
@@ -3027,7 +3027,7 @@ for p in parts:
 
 run_elevenlabs_tts() {
     local sentence="$1"
-    TMP_FILE=$(mktemp "${TMPDIR:-/tmp}/speak11_sim_tts_XXXXXXXXXX")
+    TMP_FILE=$(mktemp "${TMPDIR:-/tmp}/quoth_sim_tts_XXXXXXXXXX")
     printf '%s' "$sentence" > "$TMP_FILE"
     sleep 0.01
     HTTP_CODE="200"
@@ -3157,8 +3157,8 @@ for p in parts:
 
 run_tts() {
     echo "GEN:\$1" >> "\$_GEN_LOG"
-    TMP_DIR=\$(mktemp -d "\${TMPDIR:-/tmp}/speak11_sim_gen_XXXXXXXXXX")
-    TMP_FILE="\$TMP_DIR/speak11.wav"
+    TMP_DIR=\$(mktemp -d "\${TMPDIR:-/tmp}/quoth_sim_gen_XXXXXXXXXX")
+    TMP_FILE="\$TMP_DIR/quoth.wav"
     printf '%s' "\$1" > "\$TMP_FILE"
     sleep 0.01
     [ -s "\$TMP_FILE" ]
@@ -3246,7 +3246,7 @@ _run_interrupt_test() {
     _PLAY_COUNT=$(grep -c '^PLAY:' "$simdir/play.log" 2>/dev/null || echo 0)
 }
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 
 # ── Cloud (ElevenLabs): per-sentence API calls ──
 
@@ -3344,7 +3344,7 @@ unset -f _make_pipeline_sim _run_interrupt_test
 
 section "Regression: combined trap bug"
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 
 # Script with BROKEN trap pattern (combined)
 cat > "$_SIMDIR/broken_trap.sh" << 'SIMEOF'
@@ -3425,7 +3425,7 @@ rm -rf "$_SIMDIR"
 
 section "Regression: cleanup idempotency"
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 
 (
     set +e
@@ -3502,13 +3502,13 @@ chmod +x "$_STUBS"/*
 
 # 3 sentences: "Alpha. Beta. Gamma." → offsets 0, 7, 13
 echo "Alpha. Beta. Gamma." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
 # STATUS_FILE should contain the LAST sentence's offset and length.
 # "Gamma." starts at offset 13, length 6.
-_STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/speak11_status" 2>/dev/null)
-_STATUS_LEN=$(sed -n '4p' "$_TESTTMP/speak11_status" 2>/dev/null)
+_STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/quoth_status" 2>/dev/null)
+_STATUS_LEN=$(sed -n '4p' "$_TESTTMP/quoth_status" 2>/dev/null)
 
 check "STATUS_FILE offset is last sentence (13, not 0)" \
     "13" "$_STATUS_OFFSET"
@@ -3538,7 +3538,7 @@ cat > "$_STUBS/python3" << 'PYSTUB'
 for arg in "$@"; do
     # Fake TTS: create minimal WAV file
     if [ "$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     # Daemon: exit non-zero so speak.sh falls back to direct invocation
@@ -3550,11 +3550,11 @@ PYSTUB
 chmod +x "$_STUBS"/*
 
 echo "Alpha. Beta. Gamma." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart SPEAK11_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
-_STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/speak11_status" 2>/dev/null)
-_STATUS_LEN=$(sed -n '4p' "$_TESTTMP/speak11_status" 2>/dev/null)
+_STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/quoth_status" 2>/dev/null)
+_STATUS_LEN=$(sed -n '4p' "$_TESTTMP/quoth_status" 2>/dev/null)
 
 check "local: STATUS_FILE offset is last sentence (13)" \
     "13" "$_STATUS_OFFSET"
@@ -3570,7 +3570,7 @@ section "Simulation: toggle kills all processes"
 
 # Run the entire toggle simulation in a separate bash process to isolate
 # signal handling and job control from the test runner.
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 
 bash -c '
 set +e
@@ -3645,7 +3645,7 @@ rm -rf "$_SIMDIR"
 
 section "Simulation: no overlapping voices on rapid re-invoke"
 
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/speak11_sim_XXXXXXXXXX")
+_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
 
 bash -c '
 set +e
@@ -3774,7 +3774,7 @@ cat > "$_STUBS/python3" << STUB
 #!/bin/bash
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -3784,7 +3784,7 @@ STUB
 chmod +x "$_STUBS"/*
 
 check_exit "429 + install-local + local TTS succeeds → exits 0" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs SPEAK11_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 rm -rf "$_STUBS"
 
@@ -3812,7 +3812,7 @@ cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
 for arg in "\$@"; do
     if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "speak11.wav"
+        printf "RIFF" > "quoth.wav"
         exit 0
     fi
     case "\$arg" in *tts_server.py) exit 1;; esac
@@ -3829,7 +3829,7 @@ done
 
 _T0=$(date +%s)
 printf '%s' "$_BIGTEXT" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" \
-    TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart SPEAK11_NO_QUEUE_PLAYER=1 \
+    TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
     timeout 5 /bin/bash "$SPEAK_SH" >/dev/null 2>&1 || true
 _T1=$(date +%s)
 _ELAPSED=$(( ${_T1:-0} - ${_T0:-0} ))
@@ -3867,10 +3867,10 @@ printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
 chmod +x "$_STUBS"/*
 
 echo "Hello world." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto SPEAK11_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
-_STATUS_EPOCH=$(head -1 "$_TESTTMP/speak11_status" 2>/dev/null || echo "0")
+_STATUS_EPOCH=$(head -1 "$_TESTTMP/quoth_status" 2>/dev/null || echo "0")
 check "STATUS_FILE epoch has fractional part" \
     "yes" "$(echo "$_STATUS_EPOCH" | grep -q '\.' && echo "yes" || echo "no (got: $_STATUS_EPOCH)")"
 
@@ -3988,7 +3988,7 @@ check "speak.sh: play_audio uses stat for WAV duration" \
     "yes" "$(sed -n '/^play_audio() *{/,/^[a-z_]*() *{/p' "$SPEAK_SH" | grep -q 'wav_duration\|stat -f' && echo "yes" || echo "no")"
 
 # Functional: create a real WAV file and verify duration calculation
-_WAV_TMP=$(mktemp "${TMPDIR:-/tmp/}speak11_test_XXXXXXXXXX.wav")
+_WAV_TMP=$(mktemp "${TMPDIR:-/tmp/}quoth_test_XXXXXXXXXX.wav")
 # Create a minimal WAV file: 24kHz, 16-bit, mono, 2.4 seconds = 115200 samples
 # Header: 44 bytes + data: 230400 bytes (115200 samples * 2 bytes) = 230444 total
 python3 -c "
@@ -4052,7 +4052,7 @@ check "speak.sh: wav_duration uses bash arithmetic (no bc)" \
 
 # Functional: verify wav_duration still calculates correct duration
 eval "$(sed -n '/^wav_duration() *{/,/^}/p' "$SPEAK_SH")" 2>/dev/null || true
-_WAV_TMP=$(mktemp "${TMPDIR:-/tmp/}speak11_test_XXXXXXXXXX.wav")
+_WAV_TMP=$(mktemp "${TMPDIR:-/tmp/}quoth_test_XXXXXXXXXX.wav")
 python3 -c "
 import struct, sys
 sr = 24000; ch = 1; bps = 16; n = 115200  # 4.8 seconds
@@ -4181,76 +4181,76 @@ rm -rf "$_RESP_TMP"
 
 section "Fast mute check (CoreAudio CLI tool)"
 
-_AUDIO_SWIFT="$SCRIPT_DIR/speak11-audio.swift"
+_AUDIO_SWIFT="$SCRIPT_DIR/quoth-audio.swift"
 
-check "speak11-audio.swift exists" \
+check "quoth-audio.swift exists" \
     "yes" "$([ -f "$_AUDIO_SWIFT" ] && echo "yes" || echo "no")"
 
-check "speak11-audio.swift imports CoreAudio" \
+check "quoth-audio.swift imports CoreAudio" \
     "yes" "$(grep -q 'import CoreAudio' "$_AUDIO_SWIFT" 2>/dev/null && echo "yes" || echo "no")"
 
-check "speak11-audio.swift uses kAudioDevicePropertyMute" \
+check "quoth-audio.swift uses kAudioDevicePropertyMute" \
     "yes" "$(grep -q 'kAudioDevicePropertyMute' "$_AUDIO_SWIFT" 2>/dev/null && echo "yes" || echo "no")"
 
-check "speak11-audio.swift handles is-muted subcommand" \
+check "quoth-audio.swift handles is-muted subcommand" \
     "yes" "$(grep -q 'is-muted' "$_AUDIO_SWIFT" 2>/dev/null && echo "yes" || echo "no")"
 
-check "speak11-audio.swift handles unmute subcommand" \
+check "quoth-audio.swift handles unmute subcommand" \
     "yes" "$(grep -q '"unmute"' "$_AUDIO_SWIFT" 2>/dev/null && echo "yes" || echo "no")"
 
-check "speak.sh: mute check uses speak11-audio" \
-    "yes" "$(grep -q 'speak11-audio' "$SPEAK_SH" && grep -q '_AUDIO_TOOL.*is-muted' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: mute check uses quoth-audio" \
+    "yes" "$(grep -q 'quoth-audio' "$SPEAK_SH" && grep -q '_AUDIO_TOOL.*is-muted' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh: unmute uses speak11-audio" \
-    "yes" "$(grep -q 'speak11-audio' "$SPEAK_SH" && grep -q '_AUDIO_TOOL.*unmute' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: unmute uses quoth-audio" \
+    "yes" "$(grep -q 'quoth-audio' "$SPEAK_SH" && grep -q '_AUDIO_TOOL.*unmute' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 check "speak.sh: osascript mute fallback for missing binary" \
     "yes" "$(grep -q 'output muted of (get volume settings)' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "install.command: compiles speak11-audio.swift" \
-    "yes" "$(grep -q 'speak11-audio.swift' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command: compiles quoth-audio.swift" \
+    "yes" "$(grep -q 'quoth-audio.swift' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-# In-process mute check in Speak11.swift (no fork when launched from app)
-check "Speak11.swift: imports CoreAudio" \
-    "yes" "$(grep -q 'import CoreAudio' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+# In-process mute check in Quoth.swift (no fork when launched from app)
+check "Quoth.swift: imports CoreAudio" \
+    "yes" "$(grep -q 'import CoreAudio' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "Speak11.swift: has isOutputMuted function" \
-    "yes" "$(grep -q 'func isOutputMuted' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+check "Quoth.swift: has isOutputMuted function" \
+    "yes" "$(grep -q 'func isOutputMuted' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "Speak11.swift: has unmuteOutput function" \
-    "yes" "$(grep -q 'func unmuteOutput' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+check "Quoth.swift: has unmuteOutput function" \
+    "yes" "$(grep -q 'func unmuteOutput' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "Speak11.swift: checks mute in runSpeak" \
-    "yes" "$(grep -q 'isOutputMuted' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+check "Quoth.swift: checks mute in runSpeak" \
+    "yes" "$(grep -q 'isOutputMuted' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "Speak11.swift: passes SPEAK11_MUTE_CHECKED to speak.sh" \
-    "yes" "$(grep -q 'SPEAK11_MUTE_CHECKED' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+check "Quoth.swift: passes QUOTH_MUTE_CHECKED to speak.sh" \
+    "yes" "$(grep -q 'QUOTH_MUTE_CHECKED' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "speak.sh: skips mute check when SPEAK11_MUTE_CHECKED=1" \
-    "yes" "$(grep -q 'SPEAK11_MUTE_CHECKED' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: skips mute check when QUOTH_MUTE_CHECKED=1" \
+    "yes" "$(grep -q 'QUOTH_MUTE_CHECKED' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # Cmd+V paste support: dialogs with text fields must use .regular activation policy
-check "Speak11.swift: API key dialog enables paste (regular activation)" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Speak11.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
+check "Quoth.swift: API key dialog enables paste (regular activation)" \
+    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
 
-check "Speak11.swift: custom voice dialog enables paste (regular activation)" \
-    "yes" "$(awk '/func customVoice/,/^    }/' "$SCRIPT_DIR/Speak11.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
+check "Quoth.swift: custom voice dialog enables paste (regular activation)" \
+    "yes" "$(awk '/func customVoice/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
 
-check "Speak11.swift: dialogs restore accessory policy via defer" \
-    "yes" "$(grep -c 'defer.*setActivationPolicy(.accessory)' "$SCRIPT_DIR/Speak11.swift" | awk '{print ($1 >= 2) ? "yes" : "no"}')"
+check "Quoth.swift: dialogs restore accessory policy via defer" \
+    "yes" "$(grep -c 'defer.*setActivationPolicy(.accessory)' "$SCRIPT_DIR/Quoth.swift" | awk '{print ($1 >= 2) ? "yes" : "no"}')"
 
 # API key validation
-check "Speak11.swift: validateAPIKey function exists" \
-    "yes" "$(grep -q 'func validateAPIKey' "$SCRIPT_DIR/Speak11.swift" && echo "yes" || echo "no")"
+check "Quoth.swift: validateAPIKey function exists" \
+    "yes" "$(grep -q 'func validateAPIKey' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
 
-check "Speak11.swift: validates key via /v1/user/subscription" \
-    "yes" "$(awk '/func validateAPIKey/,/^    }/' "$SCRIPT_DIR/Speak11.swift" | grep -q 'v1/user/subscription' && echo "yes" || echo "no")"
+check "Quoth.swift: validates key via /v1/user/subscription" \
+    "yes" "$(awk '/func validateAPIKey/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'v1/user/subscription' && echo "yes" || echo "no")"
 
-check "Speak11.swift: showAPIKeyDialog calls validateAPIKey" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Speak11.swift" | grep -q 'validateAPIKey' && echo "yes" || echo "no")"
+check "Quoth.swift: showAPIKeyDialog calls validateAPIKey" \
+    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'validateAPIKey' && echo "yes" || echo "no")"
 
-check "Speak11.swift: showAPIKeyDialog loops on validation failure" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Speak11.swift" | grep -q 'while true' && echo "yes" || echo "no")"
+check "Quoth.swift: showAPIKeyDialog loops on validation failure" \
+    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'while true' && echo "yes" || echo "no")"
 
 check "install.command: validate_api_key function exists" \
     "yes" "$(grep -q '^validate_api_key()' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
@@ -4263,7 +4263,7 @@ check "install.command: prompt_api_key loops on failure" \
 
 # ── Audio queue player ────────────────────────────────────────────
 
-section "Audio queue player (speak11-audio play-queue)"
+section "Audio queue player (quoth-audio play-queue)"
 
 # Shell-portable timeout: run command in background, kill after N seconds.
 # Usage: _run_with_timeout SECONDS command [args...]
@@ -4271,7 +4271,7 @@ section "Audio queue player (speak11-audio play-queue)"
 _run_with_timeout() {
     local _secs="$1"; shift
     local _tout_file
-    _tout_file=$(mktemp "${TMPDIR:-/tmp}/speak11_tout_XXXXXXXXXX")
+    _tout_file=$(mktemp "${TMPDIR:-/tmp}/quoth_tout_XXXXXXXXXX")
     "$@" > "$_tout_file" 2>/dev/null &
     local _bg=$!
     ( sleep "$_secs"; kill "$_bg" 2>/dev/null ) &
@@ -4284,7 +4284,7 @@ _run_with_timeout() {
 }
 
 # Generate a tiny test WAV (~50ms, 24kHz mono 16-bit) for fast tests.
-_TEST_WAV="${TMPDIR:-/tmp}/speak11_test_$$.wav"
+_TEST_WAV="${TMPDIR:-/tmp}/quoth_test_$$.wav"
 python3 -c "
 import wave, struct, math
 with wave.open('$_TEST_WAV', 'w') as f:
@@ -4293,20 +4293,20 @@ with wave.open('$_TEST_WAV', 'w') as f:
     f.writeframes(b''.join(struct.pack('<h', int(16000 * math.sin(2*math.pi*440*i/24000))) for i in range(n)))
 " 2>/dev/null
 
-# Compile speak11-audio (reuse for queue player tests)
-_QP_BIN="${TMPDIR:-/tmp}/speak11_audio_test_$$"
+# Compile quoth-audio (reuse for queue player tests)
+_QP_BIN="${TMPDIR:-/tmp}/quoth_audio_test_$$"
 _QP_COMPILED=false
 if ! $FAST; then
-    if xcrun swiftc "$SCRIPT_DIR/speak11-audio.swift" -o "$_QP_BIN" -O 2>/dev/null; then
+    if xcrun swiftc "$SCRIPT_DIR/quoth-audio.swift" -o "$_QP_BIN" -O 2>/dev/null; then
         _QP_COMPILED=true
-        check "speak11-audio compiles with play-queue support" "true" "$_QP_COMPILED"
+        check "quoth-audio compiles with play-queue support" "true" "$_QP_COMPILED"
     else
-        check "speak11-audio compiles with play-queue support" "true" "false"
+        check "quoth-audio compiles with play-queue support" "true" "false"
     fi
 else
     # Fast mode: use pre-compiled binary if available
-    if [ -x "$HOME/.local/bin/speak11-audio" ]; then
-        _QP_BIN="$HOME/.local/bin/speak11-audio"
+    if [ -x "$HOME/.local/bin/quoth-audio" ]; then
+        _QP_BIN="$HOME/.local/bin/quoth-audio"
         _QP_COMPILED=true
     fi
 fi
@@ -4315,14 +4315,14 @@ if $_QP_COMPILED; then
     # Existing commands still work
     _mute_exit=0
     "$_QP_BIN" is-muted >/dev/null 2>&1 || _mute_exit=$?
-    check "speak11-audio: is-muted exits 0 or 1" \
+    check "quoth-audio: is-muted exits 0 or 1" \
         "yes" "$([ $_mute_exit -eq 0 ] || [ $_mute_exit -eq 1 ] && echo "yes" || echo "no")"
 
-    check "speak11-audio: unknown command exits 2" \
+    check "quoth-audio: unknown command exits 2" \
         "2" "$("$_QP_BIN" bogus 2>/dev/null; echo $?)"
 
     # play-queue: single file → outputs duration then DONE
-    _QP_STATUS="${TMPDIR:-/tmp}/speak11_qpstatus_$$"
+    _QP_STATUS="${TMPDIR:-/tmp}/quoth_qpstatus_$$"
     _run_with_timeout 5 bash -c \
         "printf '%s\t%s\t%s\t%s\t%s\n' \"$_TEST_WAV\" '1700000000.000' '0' '100' \"$_QP_STATUS\" | \"$_QP_BIN\" play-queue"
     _QP_LINE1=$(echo "$_TIMEOUT_OUT" | head -1)
@@ -4359,7 +4359,7 @@ if $_QP_COMPILED; then
     rm -f "$_QP_STATUS"
 
     # play-queue: multiple files → 2 durations + 2 DONEs
-    _QP_STATUS2="${TMPDIR:-/tmp}/speak11_qpstatus2_$$"
+    _QP_STATUS2="${TMPDIR:-/tmp}/quoth_qpstatus2_$$"
     _run_with_timeout 5 bash -c \
         "printf '%s\t%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\t%s\n' \"$_TEST_WAV\" '1700000000.000' '0' '50' \"$_QP_STATUS2\" \"$_TEST_WAV\" '1700000001.000' '50' '60' \"$_QP_STATUS2\" | \"$_QP_BIN\" play-queue"
     _QP_NDUR=$(echo "$_TIMEOUT_OUT" | grep -cE '^[0-9]+\.[0-9]+$' || true)
@@ -4378,7 +4378,7 @@ if $_QP_COMPILED; then
 fi
 
 rm -f "$_TEST_WAV"
-[ "$_QP_BIN" != "$HOME/.local/bin/speak11-audio" ] && rm -f "$_QP_BIN"
+[ "$_QP_BIN" != "$HOME/.local/bin/quoth-audio" ] && rm -f "$_QP_BIN"
 
 # ── Sentence pause config ────────────────────────────────────────
 
@@ -4400,37 +4400,37 @@ check "speak.sh: play_audio passes pause to queue player (6 fields)" \
 check "speak.sh: first sentence gets zero pause" \
     "yes" "$(grep -q '_FIRST.*_THIS_PAUSE=0' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Speak11.swift: sentencePause config field
-check "Speak11.swift: sentencePause config field" \
+# Quoth.swift: sentencePause config field
+check "Quoth.swift: sentencePause config field" \
     "yes" "$(grep -q 'var sentencePause.*Int.*= 400' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: SENTENCE_PAUSE in config load" \
+check "Quoth.swift: SENTENCE_PAUSE in config load" \
     "yes" "$(grep -q 'case "SENTENCE_PAUSE"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: SENTENCE_PAUSE in config save" \
+check "Quoth.swift: SENTENCE_PAUSE in config save" \
     "yes" "$(grep -q 'SENTENCE_PAUSE=.*sentencePause' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: editSentencePause handler" \
+check "Quoth.swift: editSentencePause handler" \
     "yes" "$(grep -q 'func editSentencePause' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: Sentence Pause menu item shows current value" \
+check "Quoth.swift: Sentence Pause menu item shows current value" \
     "yes" "$(grep -q 'Sentence Pause.*sentencePause' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-check "Speak11.swift: Sentence Pause uses text input dialog" \
+check "Quoth.swift: Sentence Pause uses text input dialog" \
     "yes" "$(awk '/func editSentencePause/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'NSTextField' && echo "yes" || echo "no")"
 
-# speak11-audio.swift: pause_ms field in protocol
-check "speak11-audio.swift: maxSplits is 5 (6 fields)" \
-    "yes" "$(grep -q 'maxSplits: 5' "$SCRIPT_DIR/speak11-audio.swift" && echo "yes" || echo "no")"
+# quoth-audio.swift: pause_ms field in protocol
+check "quoth-audio.swift: maxSplits is 5 (6 fields)" \
+    "yes" "$(grep -q 'maxSplits: 5' "$SCRIPT_DIR/quoth-audio.swift" && echo "yes" || echo "no")"
 
-check "speak11-audio.swift: pauseMs in PlayItem" \
-    "yes" "$(grep -q 'pauseMs.*Int' "$SCRIPT_DIR/speak11-audio.swift" && echo "yes" || echo "no")"
+check "quoth-audio.swift: pauseMs in PlayItem" \
+    "yes" "$(grep -q 'pauseMs.*Int' "$SCRIPT_DIR/quoth-audio.swift" && echo "yes" || echo "no")"
 
-check "speak11-audio.swift: asyncAfter for pause delay" \
-    "yes" "$(grep -q 'asyncAfter.*delay' "$SCRIPT_DIR/speak11-audio.swift" && echo "yes" || echo "no")"
+check "quoth-audio.swift: asyncAfter for pause delay" \
+    "yes" "$(grep -q 'asyncAfter.*delay' "$SCRIPT_DIR/quoth-audio.swift" && echo "yes" || echo "no")"
 
-check "speak11-audio.swift: STATUS_FILE written after pause (inside startPlaying)" \
-    "yes" "$(grep -q 'let startPlaying' "$SCRIPT_DIR/speak11-audio.swift" && echo "yes" || echo "no")"
+check "quoth-audio.swift: STATUS_FILE written after pause (inside startPlaying)" \
+    "yes" "$(grep -q 'let startPlaying' "$SCRIPT_DIR/quoth-audio.swift" && echo "yes" || echo "no")"
 
 # ── Release notes consistency ────────────────────────────────────
 
@@ -6665,7 +6665,7 @@ check "llm: speak.sh defaults LLM_CLEANUP off" "yes" \
     "$(grep -q 'LLM_CLEANUP="${_ENV_LLM_CLEANUP:-${LLM_CLEANUP:-off}}"' "$SPEAK_SH" && echo yes || echo no)"
 
 # Disabled and no-venv both pass the text straight through (extract the real fn).
-_LLMLIB=$(mktemp "${TMPDIR:-/tmp}/speak11_llmfn_XXXXXXXXXX")
+_LLMLIB=$(mktemp "${TMPDIR:-/tmp}/quoth_llmfn_XXXXXXXXXX")
 sed -n '/^llm_clean_text() {/,/^}/p' "$SPEAK_SH" > "$_LLMLIB"
 check "llm: disabled → passthrough" "Hello [12] world." \
     "$(VENV_PYTHON=/nonexistent LLM_CLEANUP=off bash -c 'source "$1"; llm_clean_text "Hello [12] world."' _ "$_LLMLIB")"
@@ -6695,7 +6695,7 @@ check "ui: local speeds include 1.1x" "yes" \
 check "ui: local speeds include 0.9x" "yes" \
     "$(grep -A1 'localSpeedSteps' "$SETTINGS_SWIFT" | grep -q '0.9×' && echo yes || echo no)"
 check "tts: Kokoro SineGen broadcast-crash fix present" "yes" \
-    "$(grep -q '_speak11_len_fix' "$SCRIPT_DIR/tts_server.py" && echo yes || echo no)"
+    "$(grep -q '_quoth_len_fix' "$SCRIPT_DIR/tts_server.py" && echo yes || echo no)"
 check "ui: menu has a Stop Speaking item" "yes" \
     "$(grep -q 'Stop Speaking' "$SETTINGS_SWIFT" && grep -q 'stopSpeakingFromMenu' "$SETTINGS_SWIFT" && echo yes || echo no)"
 check "dist: build-dmg.sh builds a signed DMG" "yes" \
@@ -6703,13 +6703,13 @@ check "dist: build-dmg.sh builds a signed DMG" "yes" \
 check "dist: app self-deploys bundled scripts on first run" "yes" \
     "$(grep -q 'deployBundledScripts' "$SETTINGS_SWIFT" && echo yes || echo no)"
 check "dist: AI cleanup model prefetch is opt-in" "yes" \
-    "$(grep -q 'SPEAK11_PREFETCH_LLM' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+    "$(grep -q 'QUOTH_PREFETCH_LLM' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
 check "install: resets Accessibility on (re)install" "yes" \
-    "$(grep -q 'tccutil reset Accessibility com.speak11.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+    "$(grep -q 'tccutil reset Accessibility com.quoth.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: names the AI cleanup model download" "yes" \
     "$(grep -q 'AI cleanup model' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: signs with a stable self-signed identity" "yes" \
-    "$(grep -q 'add-trusted-cert' "$SCRIPT_DIR/install.command" && grep -q 'Speak11 Code Signing' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+    "$(grep -q 'add-trusted-cert' "$SCRIPT_DIR/install.command" && grep -q 'Quoth Code Signing' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: Accessibility reset is conditional on cert creation" "yes" \
     "$(grep -q '_cert_created' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 

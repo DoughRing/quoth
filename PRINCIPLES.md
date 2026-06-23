@@ -1,4 +1,4 @@
-# Speak11 -- Design Principles
+# Quoth -- Design Principles
 
 This document defines the working principles that govern the implementation.
 Every change must be consistent with these rules.
@@ -6,19 +6,19 @@ Every change must be consistent with these rules.
 
 ## Architecture
 
-Speak11 has four components:
+Quoth has four components:
 
 | Component | Language | Role |
 |---|---|---|
 | `speak.sh` | Bash | TTS orchestrator. Reads text, splits into sentences, generates audio, plays it. |
-| `Speak11.swift` | Swift/AppKit | Menu bar app. Global hotkey, settings UI, config file, respeak. |
+| `Quoth.swift` | Swift/AppKit | Menu bar app. Global hotkey, settings UI, config file, respeak. |
 | `tts_server.py` | Python | Persistent Kokoro daemon. Keeps the model in memory for instant response. |
 | `install.command` | Bash | Interactive installer. Dialogs, backend choice, CLT auto-update, Keychain, app compile. |
-| `speak11-audio.swift` | Swift | CoreAudio CLI. Sub-millisecond mute check and unmute for standalone use. |
+| `quoth-audio.swift` | Swift | CoreAudio CLI. Sub-millisecond mute check and unmute for standalone use. |
 
 Data flows one way: **Swift -> speak.sh -> tts_server.py**.
 The Swift app checks mute state via CoreAudio in-process (microseconds), then
-launches speak.sh as a subprocess with `SPEAK11_MUTE_CHECKED=1`. speak.sh
+launches speak.sh as a subprocess with `QUOTH_MUTE_CHECKED=1`. speak.sh
 connects to the daemon over a Unix socket. There is no reverse communication
 except through shared files (TEXT_FILE, STATUS_FILE, config).
 
@@ -142,7 +142,7 @@ When SIGTERM arrives during `wait`, bash immediately runs the trap handler
 
 ## PID file toggle
 
-speak.sh uses a PID file (`speak11_tts.pid`) for toggle behavior:
+speak.sh uses a PID file (`quoth_tts.pid`) for toggle behavior:
 
 1. On start: check if PID file exists and process is alive.
 2. If alive: **kill children first** (`pkill -P`), then kill parent, wait up to
@@ -271,11 +271,11 @@ immediately. The heavier gc/cache-clear is deferred to idle time.
 
 ### Temp files
 
-- speak.sh creates temp files/dirs with prefix `speak11_tts_`.
+- speak.sh creates temp files/dirs with prefix `quoth_tts_`.
 - The pipeline tracks `_PREV_TMP_FILE` / `_PREV_TMP_DIR` and deletes after
   `wait_audio` (ensuring afplay has finished reading).
 - `cleanup()` removes current and previous temp files.
-- The daemon cleans up orphaned `speak11_tts_*` dirs on startup.
+- The daemon cleans up orphaned `quoth_tts_*` dirs on startup.
 
 ### STATUS_FILE persists
 
@@ -338,7 +338,7 @@ All fields, their bash variable names, and defaults:
 | Local voice | LOCAL_VOICE | bf_lily | Prefix determines lang_code |
 | Local speed | LOCAL_SPEED | 1.0 | Range: 0.5-2.0 |
 
-All three sources (speak.sh, Speak11.swift, install.command) must agree on defaults.
+All three sources (speak.sh, Quoth.swift, install.command) must agree on defaults.
 
 ### Voice -> lang_code derivation
 
@@ -353,24 +353,24 @@ This is passed via `${LOCAL_VOICE:0:1}` in bash.
 
 | Path | Purpose |
 |---|---|
-| `~/.config/speak11/config` | Config file (shared between Swift and bash) |
+| `~/.config/quoth/config` | Config file (shared between Swift and bash) |
 | `~/.local/bin/speak.sh` | Installed speak script |
 | `~/.local/bin/tts_server.py` | Installed daemon |
 | `~/.local/bin/install-local.sh` | Installed local TTS installer |
-| `~/.local/bin/speak11-audio` | Compiled CoreAudio CLI (mute check/unmute) |
+| `~/.local/bin/quoth-audio` | Compiled CoreAudio CLI (mute check/unmute) |
 | `~/.local/bin/uninstall.command` | Installed uninstaller |
-| `~/.local/share/speak11/venv/` | Python venv with mlx-audio |
-| `~/.local/share/speak11/tts.sock` | Daemon Unix socket |
-| `~/.local/share/speak11/tts_server.pid` | Daemon PID file |
-| `~/.local/share/speak11/tts_server.lock` | Daemon flock file |
-| `~/.local/share/speak11/tts.log` | Shared log file |
-| `~/.local/share/speak11/install.log` | Installer error log (pip, swiftc output) |
-| `$TMPDIR/speak11_tts.pid` | speak.sh PID file |
-| `$TMPDIR/speak11_text` | Full text for respeak |
-| `$TMPDIR/speak11_status` | Playback position for respeak |
-| `~/Applications/Speak11.app` | Compiled menu bar app |
+| `~/.local/share/quoth/venv/` | Python venv with mlx-audio |
+| `~/.local/share/quoth/tts.sock` | Daemon Unix socket |
+| `~/.local/share/quoth/tts_server.pid` | Daemon PID file |
+| `~/.local/share/quoth/tts_server.lock` | Daemon flock file |
+| `~/.local/share/quoth/tts.log` | Shared log file |
+| `~/.local/share/quoth/install.log` | Installer error log (pip, swiftc output) |
+| `$TMPDIR/quoth_tts.pid` | speak.sh PID file |
+| `$TMPDIR/quoth_text` | Full text for respeak |
+| `$TMPDIR/quoth_status` | Playback position for respeak |
+| `~/Applications/Quoth.app` | Compiled menu bar app |
 | `~/Library/Services/Speak Selection.workflow` | Automator Quick Action |
-| `/tmp/speak11_install.lock` | Installer single-instance lock |
+| `/tmp/quoth_install.lock` | Installer single-instance lock |
 
 
 ## Testing
@@ -449,7 +449,7 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
 
 ## Rules for changes
 
-1. **Default values must match** across speak.sh, Speak11.swift, install.command, and tts_server.py.
+1. **Default values must match** across speak.sh, Quoth.swift, install.command, and tts_server.py.
 
 2. **Traps must be separate.** Never use `trap handler EXIT INT TERM`. Always:
    ```bash
@@ -512,11 +512,11 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     clearer about intent and doesn't leave a window where failures are silently
     ignored.
 
-16. **Installer is single-instance.** `mkdir /tmp/speak11_install.lock` acts as
+16. **Installer is single-instance.** `mkdir /tmp/quoth_install.lock` acts as
     an atomic lock. Stale locks (dead PID) are reclaimed. The lock is removed in
     the EXIT trap.
 
-17. **Re-install preserves user config.** When `~/.config/speak11/config` already
+17. **Re-install preserves user config.** When `~/.config/quoth/config` already
     exists, the installer updates only `TTS_BACKEND` and `TTS_BACKENDS_INSTALLED`.
     All other fields (voice, speed, stability, etc.) are preserved.
 
@@ -538,8 +538,8 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     space: `${resp#*\"key\":}` then `${val# }`.
 
 22. **Mute check is three-tier.** From the app: in-process CoreAudio
-    (microseconds). Standalone: `speak11-audio` CLI (35ms). Last resort:
-    osascript (80-500ms). `SPEAK11_MUTE_CHECKED=1` env var tells speak.sh
+    (microseconds). Standalone: `quoth-audio` CLI (35ms). Last resort:
+    osascript (80-500ms). `QUOTH_MUTE_CHECKED=1` env var tells speak.sh
     the app already handled it.
 
 23. **Profiler detects daemon bypass.** When daemon communication fails,
@@ -548,10 +548,10 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     unnoticed.
 
 24. **Releases decouple users from HEAD.** Download links point to
-    `releases/latest/download/speak11.zip`, not the main branch archive.
+    `releases/latest/download/quoth.zip`, not the main branch archive.
     To cut a new release:
-    `git archive --format=zip --prefix=speak11/ -o /tmp/speak11.zip HEAD`
-    then `gh release create vX.Y.Z /tmp/speak11.zip --title "Speak11 vX.Y.Z" --notes "..."`.
+    `git archive --format=zip --prefix=quoth/ -o /tmp/quoth.zip HEAD`
+    then `gh release create vX.Y.Z /tmp/quoth.zip --title "Quoth vX.Y.Z" --notes "..."`.
     The `/latest/` URL auto-resolves to the newest release.
 
 25. **Text normalization runs before TTS.** `normalize_text()` in speak.sh
@@ -569,7 +569,7 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     Unicode fractions, hyphenated word rejoining, paragraph-aware line joining,
     scientific notation, isotope notation, bullet/list markers.
     **LaTeX front-end (`_frontend_latex`):** L1: comment/preamble stripping.
-    L2: custom macro expansion (with ~/.config/speak11/latex_macros.tex cache).
+    L2: custom macro expansion (with ~/.config/quoth/latex_macros.tex cache).
     L3: environment dispatch table (equation, align, figure, table, lists,
     theorem-likes, skips). L4: text macros (sections, citations, cross-refs,
     siunitx, mhchem, special chars). L5: math-to-speech conversion (22-rule
@@ -588,7 +588,7 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     final cleanup. Dependencies: ftfy and pylatexenc (installed in venv).
 
 26. **API key is validated on entry.** Both `install.command` and
-    `Speak11Settings.swift` validate the API key by calling
+    `QuothSettings.swift` validate the API key by calling
     `GET /v1/user/subscription` with the `xi-api-key` header. 200 means valid,
     401 means invalid key, 403 means missing permissions, 000/timeout means
     network error. The dialog loops (retry) until the key validates or the

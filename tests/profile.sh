@@ -1,5 +1,5 @@
 #!/bin/bash
-# ── Speak11 profiling utility ───────────────────────────────────────
+# ── Quoth profiling utility ───────────────────────────────────────
 # Usage: bash tests/profile.sh [--components] [text]
 #
 # Runs speak.sh end-to-end with high-resolution timestamps on every
@@ -17,7 +17,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SPEAK_SH="$SCRIPT_DIR/speak.sh"
-DATA_DIR="$HOME/.local/share/speak11"
+DATA_DIR="$HOME/.local/share/quoth"
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
@@ -66,7 +66,7 @@ The coffee grew cold as she wrote. Page after page, the words came faster than s
 
 She would not send it. But she felt lighter. Dr. Smith was right. Sometimes the act of writing is enough.'
 
-printf "\n\033[1mSpeak11 Performance Profile\033[0m\n"
+printf "\n\033[1mQuoth Performance Profile\033[0m\n"
 printf "═══════════════════════════════════════════════════════════\n"
 printf "  Text: %d chars\n" "${#TEXT}"
 printf "═══════════════════════════════════════════════════════════\n\n"
@@ -100,7 +100,7 @@ _TRACE=$(mktemp)
 # Use a temp file for input to avoid pipe (which prevents stderr redirect).
 _INPUT=$(mktemp)
 printf '%s' "$TEXT" > "$_INPUT"
-TTS_BACKEND=local SPEAK11_MUTE_CHECKED=1 SPEAK11_NO_QUEUE_PLAYER=1 PATH="$_STUBS:$PATH" \
+TTS_BACKEND=local QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 PATH="$_STUBS:$PATH" \
     PS4='+$(/usr/bin/perl -MTime::HiRes=time -e "printf q{%.6f }, time") ' \
     bash -x "$SPEAK_SH" < "$_INPUT" >"$_TRACE.out" 2>"$_TRACE" || true
 rm -f "$_INPUT" "$_TRACE.out"
@@ -197,7 +197,7 @@ if $COMPONENTS; then
 
     # WAV duration
     printf "\n\033[1mWAV duration (10 calls)\033[0m\n"
-    _W=$(mktemp "${TMPDIR:-/tmp/}speak11_prof_XXXXXXXXXX.wav")
+    _W=$(mktemp "${TMPDIR:-/tmp/}quoth_prof_XXXXXXXXXX.wav")
     python3 -c "
 import struct,sys;sr=24000;ch=1;bps=16;n=sr*5;ds=n*ch*(bps//8)
 with open(sys.argv[1],'wb') as f:

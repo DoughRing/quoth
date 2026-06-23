@@ -1,5 +1,5 @@
 #!/bin/bash
-# install.command — Speak11 installer for macOS
+# install.command — Quoth installer for macOS
 # Double-click this file in Finder to run.
 
 set -e
@@ -25,11 +25,11 @@ _focus_terminal() {
 }
 
 # ── Single-instance guard ─────────────────────────────────────────
-_LOCKDIR="/tmp/speak11_install.lock"
+_LOCKDIR="/tmp/quoth_install.lock"
 if ! mkdir "$_LOCKDIR" 2>/dev/null; then
     _holder_pid=$(cat "$_LOCKDIR/pid" 2>/dev/null)
     if [ -n "$_holder_pid" ] && kill -0 "$_holder_pid" 2>/dev/null; then
-        osascript -e 'display dialog "The Speak11 installer is already running." with title "Speak11" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null || true
+        osascript -e 'display dialog "The Quoth installer is already running." with title "Quoth" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null || true
         exit 0
     fi
     # Stale lock — previous installer crashed. Remove and continue.
@@ -63,7 +63,7 @@ trap cleanup EXIT
 header() {
     printf '\033[2J\033[H'
     printf '\n'
-    printf '  \033[1mSpeak11\033[0m\n'
+    printf '  \033[1mQuoth\033[0m\n'
     printf '  ─────────────────\n\n'
 }
 
@@ -91,7 +91,7 @@ unspin() {
 }
 
 # ── Welcome ───────────────────────────────────────────────────────
-result=$(osascript -e 'button returned of (display dialog "Welcome to Speak11!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Optionally install local TTS + a local AI cleanup model for natural offline speech (Apple Silicon, ~3 GB download)" with title "Speak11" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
+result=$(osascript -e 'button returned of (display dialog "Welcome to Quoth!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Optionally install local TTS + a local AI cleanup model for natural offline speech (Apple Silicon, ~3 GB download)" with title "Quoth" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
 [ "$result" = "Quit" ] && exit 0
 _focus_terminal
 
@@ -102,7 +102,7 @@ IS_ARM64=false
 # ── Backend choice ───────────────────────────────────────────────
 BACKEND_CHOICE="ElevenLabs Only"
 if $IS_ARM64; then
-    BACKEND_CHOICE=$(osascript -e 'button returned of (display dialog "Choose your TTS backend:" & return & return & "• ElevenLabs Only — cloud API" & return & "• Both — ElevenLabs + local fallback" & return & "• Local Only — free, runs on your Mac" with title "Speak11" buttons {"ElevenLabs Only", "Both", "Local Only"} default button "Both" with icon note)' 2>/dev/null || true)
+    BACKEND_CHOICE=$(osascript -e 'button returned of (display dialog "Choose your TTS backend:" & return & return & "• ElevenLabs Only — cloud API" & return & "• Both — ElevenLabs + local fallback" & return & "• Local Only — free, runs on your Mac" with title "Quoth" buttons {"ElevenLabs Only", "Both", "Local Only"} default button "Both" with icon note)' 2>/dev/null || true)
     [ -z "$BACKEND_CHOICE" ] && BACKEND_CHOICE="ElevenLabs Only"
     _focus_terminal
 fi
@@ -130,7 +130,7 @@ validate_api_key() {
 prompt_api_key() {
     local prompt="$1" skip_btn="$2" key="" err_prefix=""
     while true; do
-        key=$(osascript -e "text returned of (display dialog \"${err_prefix}${prompt}\" with title \"Speak11\" default answer \"\" with hidden answer buttons {\"${skip_btn}\", \"Install\"} default button \"Install\")" 2>/dev/null || true)
+        key=$(osascript -e "text returned of (display dialog \"${err_prefix}${prompt}\" with title \"Quoth\" default answer \"\" with hidden answer buttons {\"${skip_btn}\", \"Install\"} default button \"Install\")" 2>/dev/null || true)
         [ -z "$key" ] && break  # user clicked Skip/Cancel
         validate_api_key "$key"
         if [ -z "$_KEY_ERROR" ]; then
@@ -155,14 +155,14 @@ else
     if ! prompt_api_key \
         "Paste your ElevenLabs API key:\\n\\nThe key needs Text-to-Speech and User Read permissions." \
         "Cancel"; then
-        osascript -e 'display dialog "No API key entered. Installation cancelled." with title "Speak11" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null || true
+        osascript -e 'display dialog "No API key entered. Installation cancelled." with title "Quoth" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null || true
         exit 1
     fi
     _focus_terminal
 fi
 
 # ── Settings app choice (ask before work begins) ─────────────────
-settings_result=$(osascript -e 'button returned of (display dialog "Install the Speak11 app?\n\nAdds a waveform icon to your menu bar to change voice, model, and speed without editing any files." with title "Speak11" buttons {"Skip", "Install"} default button "Install" with icon note)' 2>/dev/null || true)
+settings_result=$(osascript -e 'button returned of (display dialog "Install the Quoth app?\n\nAdds a waveform icon to your menu bar to change voice, model, and speed without editing any files." with title "Quoth" buttons {"Skip", "Install"} default button "Install" with icon note)' 2>/dev/null || true)
 _focus_terminal
 
 header
@@ -170,8 +170,8 @@ header
 # ── Store key in Keychain ─────────────────────────────────────────
 if [ -n "$API_KEY" ]; then
     if security add-generic-password \
-        -a "speak11" \
-        -s "speak11-api-key" \
+        -a "quoth" \
+        -s "quoth-api-key" \
         -w "$API_KEY" \
         -U 2>/dev/null; then
         step "API key stored in Keychain"
@@ -181,7 +181,7 @@ if [ -n "$API_KEY" ]; then
 fi
 
 # ── Log file ─────────────────────────────────────────────────────
-_LOG_DIR="$HOME/.local/share/speak11"
+_LOG_DIR="$HOME/.local/share/quoth"
 _LOG_FILE="$_LOG_DIR/install.log"
 mkdir -p "$_LOG_DIR"
 # Append to existing log (preserves previous run errors for debugging).
@@ -205,7 +205,7 @@ if [ -z "$_clt_major" ] || [ "$_clt_major" != "$_os_major" ]; then
 
     if [ -n "$_clt_label" ]; then
         spin "Installing $_clt_label (this may take a few minutes)…"
-        if osascript -e "do shell script \"softwareupdate --install \\\"$_clt_label\\\"\" with prompt \"Speak11 needs to update Command Line Tools to compile the settings app.\" with administrator privileges" \
+        if osascript -e "do shell script \"softwareupdate --install \\\"$_clt_label\\\"\" with prompt \"Quoth needs to update Command Line Tools to compile the settings app.\" with administrator privileges" \
             >> "$_LOG_FILE" 2>&1; then
             :
         fi
@@ -230,7 +230,7 @@ fi
 # Reset to the CLT path if it has swiftc but xcrun can't find it.
 if ! xcrun swiftc --version >/dev/null 2>&1; then
     if [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ]; then
-        osascript -e 'do shell script "xcode-select --switch /Library/Developer/CommandLineTools" with prompt "Speak11 needs to configure the Swift compiler." with administrator privileges' 2>>"$_LOG_FILE" || true
+        osascript -e 'do shell script "xcode-select --switch /Library/Developer/CommandLineTools" with prompt "Quoth needs to configure the Swift compiler." with administrator privileges' 2>>"$_LOG_FILE" || true
         _focus_terminal
     fi
 fi
@@ -252,10 +252,10 @@ if $IS_ARM64 && [ "$BACKEND_CHOICE" != "ElevenLabs Only" ]; then
             | tail -3 | tr '"\\' "'/" | head -c 500)
         [ -z "$_mlx_err" ] && _mlx_err=$(tail -3 "$_LOG_FILE" 2>/dev/null | tr '"\\' "'/")
         if [ "$BACKEND_CHOICE" = "Local Only" ]; then
-            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-An internet connection is required for the first install.}\n\nFull log: ~/.local/share/speak11/install.log\" with title \"Speak11\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
+            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-An internet connection is required for the first install.}\n\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
             exit 1
         else
-            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-Check your internet connection.}\n\nElevenLabs will be used instead.\nFull log: ~/.local/share/speak11/install.log\" with title \"Speak11\" buttons {\"OK\"} default button \"OK\" with icon caution" 2>/dev/null || true
+            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-Check your internet connection.}\n\nElevenLabs will be used instead.\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon caution" 2>/dev/null || true
             _focus_terminal
         fi
     fi
@@ -265,7 +265,7 @@ fi
 # ftfy fixes mojibake (encoding errors) in text copied from PDFs.
 # If the local-TTS venv exists, ftfy is already installed.  Otherwise
 # create a lightweight venv with just ftfy.
-_VENV_DIR="$HOME/.local/share/speak11/venv"
+_VENV_DIR="$HOME/.local/share/quoth/venv"
 if [ ! -d "$_VENV_DIR" ]; then
     if command -v python3 >/dev/null 2>&1; then
         spin "Setting up text normalization…"
@@ -294,10 +294,10 @@ if [ -f "$SCRIPT_DIR/uninstall.command" ]; then
     chmod +x "$INSTALL_DIR/uninstall.command"
 fi
 chmod +x "$INSTALL_DIR/speak.sh" "$INSTALL_DIR/install-local.sh"
-# Compile speak11-audio (fast mute check via CoreAudio, replaces osascript)
-if [ -f "$SCRIPT_DIR/speak11-audio.swift" ]; then
-    xcrun swiftc "$SCRIPT_DIR/speak11-audio.swift" -o "$INSTALL_DIR/speak11-audio" -O 2>>"$_LOG_FILE" && \
-        chmod +x "$INSTALL_DIR/speak11-audio" || true
+# Compile quoth-audio (fast mute check via CoreAudio, replaces osascript)
+if [ -f "$SCRIPT_DIR/quoth-audio.swift" ]; then
+    xcrun swiftc "$SCRIPT_DIR/quoth-audio.swift" -o "$INSTALL_DIR/quoth-audio" -O 2>>"$_LOG_FILE" && \
+        chmod +x "$INSTALL_DIR/quoth-audio" || true
 fi
 step "Scripts copied to ~/.local/bin"
 
@@ -523,7 +523,7 @@ step "Quick Action created"
 # ── Write config (before building the app — avoids first-run race) ─
 # install-local.sh may have created a partial config earlier;
 # this ensures correct values for the chosen backend.
-mkdir -p "$HOME/.config/speak11"
+mkdir -p "$HOME/.config/quoth"
 case "$BACKEND_CHOICE" in
     "ElevenLabs Only")
         _CFG_BACKEND="elevenlabs"
@@ -543,7 +543,7 @@ case "$BACKEND_CHOICE" in
         ;;
 esac
 
-_EXISTING_CONFIG="$HOME/.config/speak11/config"
+_EXISTING_CONFIG="$HOME/.config/quoth/config"
 if [ -f "$_EXISTING_CONFIG" ]; then
     # Re-install: update backend fields, preserve user customizations
     _TMPCONF=$(mktemp)
@@ -577,14 +577,14 @@ fi
 
 # ── Build and install settings menu bar app ───────────────────────
 if [ "$settings_result" = "Install" ]; then
-    APP_BUNDLE="$HOME/Applications/Speak11.app"
-    APP_BINARY="$APP_BUNDLE/Contents/MacOS/Speak11"
+    APP_BUNDLE="$HOME/Applications/Quoth.app"
+    APP_BINARY="$APP_BUNDLE/Contents/MacOS/Quoth"
 
     mkdir -p "$APP_BUNDLE/Contents/MacOS"
 
     # Compile — use xcrun for proper SDK resolution
     spin "Compiling app…"
-    if xcrun swiftc "$SCRIPT_DIR/Speak11.swift" -o "$APP_BINARY" -O 2>>"$_LOG_FILE"; then
+    if xcrun swiftc "$SCRIPT_DIR/Quoth.swift" -o "$APP_BINARY" -O 2>>"$_LOG_FILE"; then
         compile_ok=0
     else
         compile_ok=$?
@@ -599,7 +599,7 @@ if [ "$settings_result" = "Install" ]; then
         [ -z "$_swift_err" ] && _swift_err=$(tail -3 "$_LOG_FILE" 2>/dev/null | tr '"\\' "'/")
         _swift_ver=$(xcrun swiftc --version 2>/dev/null | head -1 || echo "swiftc not found")
         printf '  Swift: %s\n' "$_swift_ver" >> "$_LOG_FILE"
-        osascript -e "display dialog \"Could not compile the settings app.\n\n${_swift_err:-Unknown error.}\n\nTry updating Xcode Command Line Tools:\n  sudo rm -rf /Library/Developer/CommandLineTools\n  xcode-select --install\n\nFull log: ~/.local/share/speak11/install.log\" with title \"Speak11\" buttons {\"OK\"} default button \"OK\" with icon caution" 2>/dev/null || true
+        osascript -e "display dialog \"Could not compile the settings app.\n\n${_swift_err:-Unknown error.}\n\nTry updating Xcode Command Line Tools:\n  sudo rm -rf /Library/Developer/CommandLineTools\n  xcode-select --install\n\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon caution" 2>/dev/null || true
         _focus_terminal
     else
         step "App compiled"
@@ -611,11 +611,11 @@ if [ "$settings_result" = "Install" ]; then
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>Speak11</string>
+    <string>Quoth</string>
     <key>CFBundleIdentifier</key>
-    <string>com.speak11.app</string>
+    <string>com.quoth.app</string>
     <key>CFBundleName</key>
-    <string>Speak11</string>
+    <string>Quoth</string>
     <key>CFBundleVersion</key>
     <string>1.0</string>
     <key>LSMinimumSystemVersion</key>
@@ -681,15 +681,15 @@ SWIFT_END
         # code hash every build and silently voids the grant (the ⌥⇧/ hotkey
         # then stops working though System Settings still shows it enabled).
         # The cert + dedicated keychain are created once (first install only).
-        SIGN_KEYCHAIN="$HOME/Library/Keychains/speak11-signing.keychain-db"
-        SIGN_KC_PW="speak11-local-signing"
-        SIGN_CN="Speak11 Code Signing"
+        SIGN_KEYCHAIN="$HOME/Library/Keychains/quoth-signing.keychain-db"
+        SIGN_KC_PW="quoth-local-signing"
+        SIGN_CN="Quoth Code Signing"
         _cert_created=0
 
         _sign_in_search_list() {
             local existing
             existing=$(security list-keychains -d user | sed 's/[" ]//g')
-            echo "$existing" | grep -q "speak11-signing" || \
+            echo "$existing" | grep -q "quoth-signing" || \
                 security list-keychains -d user -s "$SIGN_KEYCHAIN" $existing >/dev/null 2>&1
         }
 
@@ -710,7 +710,7 @@ distinguished_name = dn
 x509_extensions = v3
 prompt = no
 [dn]
-CN = Speak11 Code Signing
+CN = Quoth Code Signing
 [v3]
 basicConstraints = critical, CA:false
 keyUsage = critical, digitalSignature
@@ -735,7 +735,7 @@ CNF
         ensure_signing_cert || true
         security unlock-keychain -p "$SIGN_KC_PW" "$SIGN_KEYCHAIN" 2>/dev/null || true
         if security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_CN" && \
-           codesign --force --sign "$SIGN_CN" --identifier com.speak11.app "$APP_BUNDLE" 2>/dev/null; then
+           codesign --force --sign "$SIGN_CN" --identifier com.quoth.app "$APP_BUNDLE" 2>/dev/null; then
             step "App signed (stable identity — Accessibility persists across updates)"
         else
             codesign --force --sign - "$APP_BUNDLE" 2>/dev/null || true
@@ -746,9 +746,9 @@ CNF
         printf '\n  \033[32mInstallation complete.\033[0m\n\n'
 
         # Offer login item (skip if already added from a previous install)
-        _has_login_item=$(osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null | grep -c "Speak11" || true)
+        _has_login_item=$(osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null | grep -c "Quoth" || true)
         if [ "$_has_login_item" -eq 0 ] 2>/dev/null; then
-            login_result=$(osascript -e 'button returned of (display dialog "Launch Speak11 automatically at login?" with title "Speak11" buttons {"Not Now", "Yes"} default button "Yes" with icon note)' 2>/dev/null || true)
+            login_result=$(osascript -e 'button returned of (display dialog "Launch Quoth automatically at login?" with title "Quoth" buttons {"Not Now", "Yes"} default button "Yes" with icon note)' 2>/dev/null || true)
             if [ "$login_result" = "Yes" ]; then
                 osascript -e "tell application \"System Events\" to make login item at end with properties {path:\"$APP_BUNDLE\", hidden:true}" 2>/dev/null || true
             fi
@@ -760,7 +760,7 @@ CNF
         # the stable identity in place the grant is keyed to the certificate and
         # persists across updates, so a normal reinstall does NOT disturb it.
         if [ "${_cert_created:-0}" = 1 ]; then
-            tccutil reset Accessibility com.speak11.app >/dev/null 2>&1 || true
+            tccutil reset Accessibility com.quoth.app >/dev/null 2>&1 || true
             step "Accessibility reset — grant once when prompted (persists after this)"
         fi
 
@@ -770,20 +770,20 @@ fi
 
 # ── Done ──────────────────────────────────────────────────────────
 if [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -eq 0 ]; then
-    _DONE_MSG="Speak11 is installed!\n\n⌥⇧/ (Option + Shift + /) speaks your selection anywhere — including Electron apps like Beeper, Slack, and VS Code.\n\nThe ⊶ icon in your menu bar lets you change voice, model, and speed.\n\nFirst use (and after any reinstall): grant Accessibility access when Speak11 prompts — or enable it in System Settings → Privacy & Security → Accessibility — so the ⌥⇧/ hotkey works."
+    _DONE_MSG="Quoth is installed!\n\n⌥⇧/ (Option + Shift + /) speaks your selection anywhere — including Electron apps like Beeper, Slack, and VS Code.\n\nThe ⊶ icon in your menu bar lets you change voice, model, and speed.\n\nFirst use (and after any reinstall): grant Accessibility access when Quoth prompts — or enable it in System Settings → Privacy & Security → Accessibility — so the ⌥⇧/ hotkey works."
     if [ "${mlx_ok:-1}" -eq 0 ]; then
         _DONE_MSG="$_DONE_MSG\n\nLocal TTS is ready — the Kokoro voice and AI cleanup models have been downloaded.\n\nTurn on AI Cleanup anytime from the menu bar for more natural speech."
     fi
-    osascript -e "display dialog \"$_DONE_MSG\" with title \"Speak11\" buttons {\"Done\"} default button \"Done\" with icon note" 2>/dev/null || true
+    osascript -e "display dialog \"$_DONE_MSG\" with title \"Quoth\" buttons {\"Done\"} default button \"Done\" with icon note" 2>/dev/null || true
 elif [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -ne 0 ]; then
     printf '\n  \033[32mInstallation complete (without settings app).\033[0m\n\n'
-    result=$(osascript -e 'button returned of (display dialog "Speak11 is installed, but the menu bar app could not be compiled.\n\nYou can still use Speak11 by assigning a keyboard shortcut:\n\n1. System Settings will open\n2. Go to Keyboard Shortcuts → Services → Text\n3. Find \"Speak Selection\" and assign a shortcut\n\nSuggested: ⌃⌥S (Control+Option+S)\n\nTo get the menu bar app, update Xcode Command Line Tools and re-run the installer." with title "Speak11" buttons {"Done", "Open System Settings"} default button "Open System Settings" with icon caution)' 2>/dev/null || true)
+    result=$(osascript -e 'button returned of (display dialog "Quoth is installed, but the menu bar app could not be compiled.\n\nYou can still use Quoth by assigning a keyboard shortcut:\n\n1. System Settings will open\n2. Go to Keyboard Shortcuts → Services → Text\n3. Find \"Speak Selection\" and assign a shortcut\n\nSuggested: ⌃⌥S (Control+Option+S)\n\nTo get the menu bar app, update Xcode Command Line Tools and re-run the installer." with title "Quoth" buttons {"Done", "Open System Settings"} default button "Open System Settings" with icon caution)' 2>/dev/null || true)
     if [ "${result:-}" = "Open System Settings" ]; then
         open "x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts"
     fi
 else
     printf '\n  \033[32mInstallation complete.\033[0m\n\n'
-    result=$(osascript -e 'button returned of (display dialog "Speak11 is installed!\n\nOne last step: assign a keyboard shortcut.\n\n1. System Settings will open\n2. Go to Keyboard Shortcuts → Services → Text\n3. Find \"Speak Selection\" and double-click to assign a shortcut\n\nSuggested: ⌃⌥S (Control+Option+S)" with title "Speak11" buttons {"Done", "Open System Settings"} default button "Open System Settings" with icon note)' 2>/dev/null || true)
+    result=$(osascript -e 'button returned of (display dialog "Quoth is installed!\n\nOne last step: assign a keyboard shortcut.\n\n1. System Settings will open\n2. Go to Keyboard Shortcuts → Services → Text\n3. Find \"Speak Selection\" and double-click to assign a shortcut\n\nSuggested: ⌃⌥S (Control+Option+S)" with title "Quoth" buttons {"Done", "Open System Settings"} default button "Open System Settings" with icon note)' 2>/dev/null || true)
     if [ "${result:-}" = "Open System Settings" ]; then
         open "x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts"
     fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LLM text-cleanup pass for Speak11.
+"""LLM text-cleanup pass for Quoth.
 
 Runs AFTER normalize.py: takes text the rule-based normalizer has already
 cleaned and rewrites whatever still would not sound right read aloud --
@@ -20,7 +20,7 @@ Used two ways:
   - imported by llm_server.py:    clean(text, model=..., tokenizer=...)
   - CLI oneshot (cold fallback):  printf '%s' "$TEXT" | python3 llm_clean.py
 
-Config (environment, written by speak.sh from ~/.config/speak11/config):
+Config (environment, written by speak.sh from ~/.config/quoth/config):
   LLM_BACKEND     local | ollama                (default: local)
   LLM_MODEL       MLX model id                  (default: Qwen2.5-1.5B-Instruct-4bit)
   LLM_TEMP        sampling temperature          (default: 0.2)
@@ -37,7 +37,7 @@ import os
 import re
 import sys
 
-# Chosen by a June-2026 head-to-head on Speak11's own cleanup cases: Google's
+# Chosen by a June-2026 head-to-head on Quoth's own cleanup cases: Google's
 # QAT 4-bit Gemma 3 4B was the most FAITHFUL non-thinking instruct model —
 # stripped citations, spelled units/math/currency/dates correctly, preserved
 # plain text verbatim, never summarized, all sub-2s warm on Apple Silicon.

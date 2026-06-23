@@ -4,7 +4,7 @@ import CoreAudio
 
 // MARK: - Config paths
 
-private let configDir  = (NSHomeDirectory() as NSString).appendingPathComponent(".config/speak11")
+private let configDir  = (NSHomeDirectory() as NSString).appendingPathComponent(".config/quoth")
 private let configPath = (configDir as NSString).appendingPathComponent("config")
 private let speakPath  = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/speak.sh")
 
@@ -266,7 +266,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(
-            systemSymbolName: "waveform", accessibilityDescription: "Speak11")
+            systemSymbolName: "waveform", accessibilityDescription: "Quoth")
         appDelegateRef = self
         deployBundledScripts()
         installHotkey()
@@ -302,7 +302,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         try? FileManager.default.createDirectory(
             atPath: binDir, withIntermediateDirectories: true, attributes: nil)
         let scripts = ["speak.sh", "normalize.py", "tts_server.py", "llm_clean.py",
-                       "llm_server.py", "install-local.sh", "speak11-audio"]
+                       "llm_server.py", "install-local.sh", "quoth-audio"]
         for name in scripts {
             let src = (res as NSString).appendingPathComponent(name)
             let dst = (binDir as NSString).appendingPathComponent(name)
@@ -354,7 +354,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             }
         } else {
             statusItem.button?.image = NSImage(
-                systemSymbolName: "waveform", accessibilityDescription: "Speak11")
+                systemSymbolName: "waveform", accessibilityDescription: "Quoth")
         }
     }
 
@@ -478,7 +478,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             task.executableURL = URL(fileURLWithPath: "/bin/bash")
             task.arguments    = [speakPath]
             task.environment  = ProcessInfo.processInfo.environment.merging(
-                ["SPEAK11_MUTE_CHECKED": "1"]) { _, new in new }
+                ["QUOTH_MUTE_CHECKED": "1"]) { _, new in new }
 
             if let text = text {
                 let pipe = Pipe()
@@ -552,7 +552,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
     private var venvPythonPath: String {
         (NSHomeDirectory() as NSString)
-            .appendingPathComponent(".local/share/speak11/venv/bin/python3")
+            .appendingPathComponent(".local/share/quoth/venv/bin/python3")
     }
 
     private var ttsServerPath: String {
@@ -683,8 +683,8 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
     func calculateRemainingText() -> String? {
         let tmpDir = NSTemporaryDirectory()
-        let textPath = (tmpDir as NSString).appendingPathComponent("speak11_text")
-        let statusPath = (tmpDir as NSString).appendingPathComponent("speak11_status")
+        let textPath = (tmpDir as NSString).appendingPathComponent("quoth_text")
+        let statusPath = (tmpDir as NSString).appendingPathComponent("quoth_status")
 
         guard let text = try? String(contentsOfFile: textPath, encoding: .utf8),
               !text.isEmpty else {
@@ -787,7 +787,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private func readAPIKey() -> String? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["find-generic-password", "-a", "speak11", "-s", "speak11-api-key", "-w"]
+        task.arguments = ["find-generic-password", "-a", "quoth", "-s", "quoth-api-key", "-w"]
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
@@ -802,7 +802,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private func saveAPIKey(_ key: String) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["add-generic-password", "-a", "speak11", "-s", "speak11-api-key", "-w", key, "-U"]
+        task.arguments = ["add-generic-password", "-a", "quoth", "-s", "quoth-api-key", "-w", key, "-U"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()
@@ -812,7 +812,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private func deleteAPIKey() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["delete-generic-password", "-a", "speak11", "-s", "speak11-api-key"]
+        task.arguments = ["delete-generic-password", "-a", "quoth", "-s", "quoth-api-key"]
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()

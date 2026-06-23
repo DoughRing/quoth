@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Persistent LLM-cleanup daemon for Speak11.
+"""Persistent LLM-cleanup daemon for Quoth.
 
 Keeps an MLX instruct model loaded in memory and serves text-cleanup requests
 (the rewrite-for-speech pass in llm_clean.py) over a Unix socket, so the
@@ -34,15 +34,15 @@ import llm_clean  # noqa: E402
 
 # ── Paths ────────────────────────────────────────────────────────────
 
-DATA_DIR = os.path.expanduser("~/.local/share/speak11")
+DATA_DIR = os.path.expanduser("~/.local/share/quoth")
 SOCKET_PATH = os.path.join(DATA_DIR, "llm.sock")
 PID_FILE = os.path.join(DATA_DIR, "llm_server.pid")
 LOCK_FILE = os.path.join(DATA_DIR, "llm_server.lock")
 LOG_FILE = os.path.join(DATA_DIR, "llm.log")
 
 # Idle timeout in seconds.  The LLM is larger than the TTS model, so default a
-# little longer than tts_server.  Override with SPEAK11_LLM_IDLE_TIMEOUT.
-IDLE_TIMEOUT = int(os.environ.get("SPEAK11_LLM_IDLE_TIMEOUT", "600"))
+# little longer than tts_server.  Override with QUOTH_LLM_IDLE_TIMEOUT.
+IDLE_TIMEOUT = int(os.environ.get("QUOTH_LLM_IDLE_TIMEOUT", "600"))
 
 # ── Logging ──────────────────────────────────────────────────────────
 

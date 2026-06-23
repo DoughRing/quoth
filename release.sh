@@ -1,5 +1,5 @@
 #!/bin/bash
-# ── Speak11 release helper ──────────────────────────────────────────
+# ── Quoth release helper ──────────────────────────────────────────
 # Usage: bash release.sh <version>    (e.g. bash release.sh 1.1.0)
 #
 # Creates (or updates) a GitHub release from CHANGELOG.md.
@@ -52,36 +52,36 @@ NOTES="$NOTES
 
 ---
 
-**Getting started:** download \`speak11.dmg\`, drag **Speak11** to Applications, then right-click it → **Open** the first time.
+**Getting started:** download \`quoth.dmg\`, drag **Quoth** to Applications, then right-click it → **Open** the first time.
 
-See the [README](https://github.com/DoughRing/speak11-llm#readme) for full documentation."
+See the [README](https://github.com/DoughRing/quoth#readme) for full documentation."
 
 # ── Build the DMG ─────────────────────────────────────────────────────
 # build-dmg.sh compiles the app, bundles the helper scripts, signs it, and
-# packages a DMG.  Two assets: the versioned name (speak11-v1.2.0.dmg) for the
-# release page, plus a stable "speak11.dmg" so
-# releases/latest/download/speak11.dmg keeps working.
+# packages a DMG.  Two assets: the versioned name (quoth-v1.2.0.dmg) for the
+# release page, plus a stable "quoth.dmg" so
+# releases/latest/download/quoth.dmg keeps working.
 bash "$SCRIPT_DIR/build-dmg.sh" "$VERSION"
-ASSET_NAME="speak11-${TAG}.dmg"
+ASSET_NAME="quoth-${TAG}.dmg"
 DMG="$SCRIPT_DIR/$ASSET_NAME"
 [ -f "$DMG" ] || { echo "Error: build-dmg.sh did not produce $DMG" >&2; exit 1; }
 _TMPDIR=$(mktemp -d)
-STABLE_DMG="$_TMPDIR/speak11.dmg"
+STABLE_DMG="$_TMPDIR/quoth.dmg"
 cp "$DMG" "$STABLE_DMG"
 
 # ── Create or update release ─────────────────────────────────────────
 if gh release view "$TAG" &>/dev/null; then
     echo "Updating existing release $TAG..."
-    gh release edit "$TAG" --title "Speak11 $TAG" --notes "$NOTES"
+    gh release edit "$TAG" --title "Quoth $TAG" --notes "$NOTES"
     # Remove old assets (legacy zip names + current dmg names)
-    gh release delete-asset "$TAG" speak11.zip --yes 2>/dev/null || true
-    gh release delete-asset "$TAG" speak11.dmg --yes 2>/dev/null || true
+    gh release delete-asset "$TAG" quoth.zip --yes 2>/dev/null || true
+    gh release delete-asset "$TAG" quoth.dmg --yes 2>/dev/null || true
     gh release delete-asset "$TAG" "$ASSET_NAME" --yes 2>/dev/null || true
     gh release upload "$TAG" "$DMG" "$STABLE_DMG"
 else
     echo "Creating draft release $TAG..."
     gh release create "$TAG" "$DMG" "$STABLE_DMG" \
-        --title "Speak11 $TAG" \
+        --title "Quoth $TAG" \
         --draft \
         --notes "$NOTES"
 fi

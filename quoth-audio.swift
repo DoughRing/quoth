@@ -1,7 +1,7 @@
-// speak11-audio — CoreAudio utilities for Speak11
-// Usage: speak11-audio is-muted     → exit 0 if muted, 1 if not
-//        speak11-audio unmute       → exit 0 on success, 1 on failure
-//        speak11-audio play-queue   → gapless audio queue player (stdin/stdout)
+// quoth-audio — CoreAudio utilities for Quoth
+// Usage: quoth-audio is-muted     → exit 0 if muted, 1 if not
+//        quoth-audio unmute       → exit 0 on success, 1 on failure
+//        quoth-audio play-queue   → gapless audio queue player (stdin/stdout)
 
 import AVFoundation
 import CoreAudio
@@ -156,7 +156,7 @@ func runPlayQueue() -> Never {
 // ── Main ─────────────────────────────────────────────────────────
 
 guard CommandLine.arguments.count >= 2 else {
-    fputs("Usage: speak11-audio <is-muted|unmute|play-queue>\n", stderr)
+    fputs("Usage: quoth-audio <is-muted|unmute|play-queue>\n", stderr)
     exit(2)
 }
 
