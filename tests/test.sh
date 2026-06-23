@@ -6698,6 +6698,10 @@ check "install: resets Accessibility on (re)install" "yes" \
     "$(grep -q 'tccutil reset Accessibility com.speak11.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: names the AI cleanup model download" "yes" \
     "$(grep -q 'AI cleanup model' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install: signs with a stable self-signed identity" "yes" \
+    "$(grep -q 'add-trusted-cert' "$SCRIPT_DIR/install.command" && grep -q 'Speak11 Code Signing' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install: Accessibility reset is conditional on cert creation" "yes" \
+    "$(grep -q '_cert_created' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 
 # ── Summary ──────────────────────────────────────────────────────
 

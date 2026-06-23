@@ -675,9 +675,73 @@ SWIFT_END
         unspin
         step "App icon generated"
 
-        # Code sign
-        codesign --force --sign - "$APP_BUNDLE" 2>/dev/null || true
-        step "App signed"
+        # ── Stable code signing ──────────────────────────────────
+        # Sign with a reusable self-signed identity so macOS keeps the
+        # Accessibility grant across rebuilds.  Ad-hoc signing changes the
+        # code hash every build and silently voids the grant (the ⌥⇧/ hotkey
+        # then stops working though System Settings still shows it enabled).
+        # The cert + dedicated keychain are created once (first install only).
+        SIGN_KEYCHAIN="$HOME/Library/Keychains/speak11-signing.keychain-db"
+        SIGN_KC_PW="speak11-local-signing"
+        SIGN_CN="Speak11 Code Signing"
+        _cert_created=0
+
+        _sign_in_search_list() {
+            local existing
+            existing=$(security list-keychains -d user | sed 's/[" ]//g')
+            echo "$existing" | grep -q "speak11-signing" || \
+                security list-keychains -d user -s "$SIGN_KEYCHAIN" $existing >/dev/null 2>&1
+        }
+
+        ensure_signing_cert() {
+            if [ -f "$SIGN_KEYCHAIN" ] && \
+               security find-identity -v -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null \
+                   | grep -q "$SIGN_CN"; then
+                _sign_in_search_list
+                return 0
+            fi
+            command -v openssl >/dev/null 2>&1 || return 1
+            _cert_created=1
+            local cnf key crt
+            cnf=$(mktemp); key=$(mktemp); crt=$(mktemp)
+            cat > "$cnf" <<'CNF'
+[req]
+distinguished_name = dn
+x509_extensions = v3
+prompt = no
+[dn]
+CN = Speak11 Code Signing
+[v3]
+basicConstraints = critical, CA:false
+keyUsage = critical, digitalSignature
+extendedKeyUsage = critical, codeSigning
+CNF
+            openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+                -keyout "$key" -out "$crt" -config "$cnf" >/dev/null 2>&1
+            [ -f "$SIGN_KEYCHAIN" ] || security create-keychain -p "$SIGN_KC_PW" "$SIGN_KEYCHAIN"
+            security set-keychain-settings "$SIGN_KEYCHAIN"
+            security unlock-keychain -p "$SIGN_KC_PW" "$SIGN_KEYCHAIN"
+            security import "$crt" -k "$SIGN_KEYCHAIN" -A -T /usr/bin/codesign >/dev/null 2>&1
+            security import "$key" -k "$SIGN_KEYCHAIN" -A -T /usr/bin/codesign >/dev/null 2>&1
+            security set-key-partition-list -S apple-tool:,apple:,codesign: \
+                -s -k "$SIGN_KC_PW" "$SIGN_KEYCHAIN" >/dev/null 2>&1
+            _sign_in_search_list
+            # One-time trust for code signing (prompts for the login password).
+            security add-trusted-cert -r trustRoot -p codeSign \
+                -k "$SIGN_KEYCHAIN" "$crt" >/dev/null 2>&1
+            rm -f "$cnf" "$key" "$crt"
+        }
+
+        ensure_signing_cert || true
+        security unlock-keychain -p "$SIGN_KC_PW" "$SIGN_KEYCHAIN" 2>/dev/null || true
+        if security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_CN" && \
+           codesign --force --sign "$SIGN_CN" --identifier com.speak11.app "$APP_BUNDLE" 2>/dev/null; then
+            step "App signed (stable identity — Accessibility persists across updates)"
+        else
+            codesign --force --sign - "$APP_BUNDLE" 2>/dev/null || true
+            _cert_created=1   # ad-hoc grant won't persist → reset below
+            step "App signed (ad-hoc fallback)"
+        fi
 
         printf '\n  \033[32mInstallation complete.\033[0m\n\n'
 
@@ -691,12 +755,14 @@ SWIFT_END
             _focus_terminal
         fi
 
-        # Ad-hoc signing changes the app's code hash on every rebuild, which
-        # silently invalidates its Accessibility grant (System Settings still
-        # shows it enabled, but the ⌥⇧/ hotkey stops working).  Reset the grant
-        # so the freshly-built app re-prompts and binds to its new identity.
-        tccutil reset Accessibility com.speak11.app >/dev/null 2>&1 || true
-        step "Accessibility reset — grant again when prompted"
+        # Reset the Accessibility grant only when the signing identity just
+        # changed — first install / cert creation, or an ad-hoc fallback.  With
+        # the stable identity in place the grant is keyed to the certificate and
+        # persists across updates, so a normal reinstall does NOT disturb it.
+        if [ "${_cert_created:-0}" = 1 ]; then
+            tccutil reset Accessibility com.speak11.app >/dev/null 2>&1 || true
+            step "Accessibility reset — grant once when prompted (persists after this)"
+        fi
 
         open "$APP_BUNDLE" || true
     fi
