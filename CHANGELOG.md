@@ -16,7 +16,7 @@
 
 ### Infrastructure
 
-- `install-local.sh` now installs `mlx-lm` alongside `mlx-audio`, **pre-downloads the cleanup model during install** (like the Kokoro voice model), and restricts the Python search to 3.10–3.12 (mlx is incompatible with 3.13+).
+- `install-local.sh` now installs `mlx-lm` alongside `mlx-audio` and restricts the Python search to 3.10–3.12 (mlx is incompatible with 3.13+). The AI-cleanup model is **opt-in** — it downloads the first time you enable AI Cleanup, not during install (set `SPEAK11_PREFETCH_LLM=1` to pre-fetch).
 - Test suite: added an `llm cleanup` section (file/compile, sanity-guard, disabled-passthrough, wiring, and installer checks).
 
 ## v1.1.0

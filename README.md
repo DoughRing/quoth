@@ -89,7 +89,7 @@ Settings take effect immediately — no restart needed.
 |---------|---------|
 | **AI Cleanup** | On/off. When on, a local LLM rewrites the text *after* normalization so it reads more naturally aloud — expanding leftover symbols, math, and units, and dropping citation markers — without summarizing or changing meaning. Shown only when local TTS is installed (it shares the same Python venv). |
 
-By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (pre-downloaded when you install local TTS, ~2.8 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Speak11 falls back to the normalized text so audio always plays.
+By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (downloaded the first time you turn on AI Cleanup, ~2.8 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Speak11 falls back to the normalized text so audio always plays.
 
 To offload to an [Ollama](https://ollama.com) server instead (e.g. a workstation on your LAN), set `LLM_BACKEND="ollama"` and `OLLAMA_HOST` (see [Environment variables](#environment-variables)).
 

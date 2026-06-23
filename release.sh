@@ -8,7 +8,7 @@
 # Steps:
 #   1. Extracts the section for the given version from CHANGELOG.md
 #   2. Appends a standard GitHub footer
-#   3. Builds a zip from HEAD via git archive
+#   3. Builds a signed DMG via build-dmg.sh (pre-built app — no on-device compile)
 #   4. Creates a draft release (or updates if it already exists)
 #
 # Publish manually: gh release edit v<version> --draft=false
@@ -52,37 +52,42 @@ NOTES="$NOTES
 
 ---
 
-**Getting started:** download \`speak11.zip\`, unzip, and double-click \`install.command\`.
+**Getting started:** download \`speak11.dmg\`, drag **Speak11** to Applications, then right-click it → **Open** the first time.
 
-See the [README](https://github.com/smcantab/speak11#readme) for full documentation."
+See the [README](https://github.com/DoughRing/speak11-llm#readme) for full documentation."
 
-# ── Build zip ────────────────────────────────────────────────────────
-# Two assets: versioned name (speak11-v1.2.0.zip) for the release page,
-# plus a stable "speak11.zip" so releases/latest/download/speak11.zip works.
+# ── Build the DMG ─────────────────────────────────────────────────────
+# build-dmg.sh compiles the app, bundles the helper scripts, signs it, and
+# packages a DMG.  Two assets: the versioned name (speak11-v1.2.0.dmg) for the
+# release page, plus a stable "speak11.dmg" so
+# releases/latest/download/speak11.dmg keeps working.
+bash "$SCRIPT_DIR/build-dmg.sh" "$VERSION"
+ASSET_NAME="speak11-${TAG}.dmg"
+DMG="$SCRIPT_DIR/$ASSET_NAME"
+[ -f "$DMG" ] || { echo "Error: build-dmg.sh did not produce $DMG" >&2; exit 1; }
 _TMPDIR=$(mktemp -d)
-ASSET_NAME="speak11-${TAG}.zip"
-ZIP="$_TMPDIR/$ASSET_NAME"
-STABLE_ZIP="$_TMPDIR/speak11.zip"
-git -C "$SCRIPT_DIR" archive --format=zip --prefix=speak11/ HEAD -o "$ZIP"
-cp "$ZIP" "$STABLE_ZIP"
+STABLE_DMG="$_TMPDIR/speak11.dmg"
+cp "$DMG" "$STABLE_DMG"
 
 # ── Create or update release ─────────────────────────────────────────
 if gh release view "$TAG" &>/dev/null; then
     echo "Updating existing release $TAG..."
     gh release edit "$TAG" --title "Speak11 $TAG" --notes "$NOTES"
-    # Remove old assets (both old and new naming conventions)
+    # Remove old assets (legacy zip names + current dmg names)
     gh release delete-asset "$TAG" speak11.zip --yes 2>/dev/null || true
+    gh release delete-asset "$TAG" speak11.dmg --yes 2>/dev/null || true
     gh release delete-asset "$TAG" "$ASSET_NAME" --yes 2>/dev/null || true
-    gh release upload "$TAG" "$ZIP" "$STABLE_ZIP"
+    gh release upload "$TAG" "$DMG" "$STABLE_DMG"
 else
     echo "Creating draft release $TAG..."
-    gh release create "$TAG" "$ZIP" "$STABLE_ZIP" \
+    gh release create "$TAG" "$DMG" "$STABLE_DMG" \
         --title "Speak11 $TAG" \
         --draft \
         --notes "$NOTES"
 fi
 
 rm -rf "$_TMPDIR"
+rm -f "$DMG"
 
 echo ""
 echo "Release $TAG ready."
