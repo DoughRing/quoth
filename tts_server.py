@@ -58,11 +58,45 @@ generation_lock = threading.Lock()
 # ── Model ────────────────────────────────────────────────────────────
 
 
+def _patch_kokoro():
+    """Work around an mlx-audio (0.4.4) Kokoro bug: the iSTFTNet SineGen builds
+    `sine_waves` (via the resampling in _f02sine) and `uv` at slightly different
+    lengths due to rounding, then crashes with a broadcast_shapes error on
+    certain sentences (e.g. Shapes (1,75600,1) and (1,75900,9)).  Re-implement
+    SineGen.__call__ to truncate both to their common length before combining,
+    so generation never crashes.  A few trimmed samples (~ms) are inaudible."""
+    try:
+        import mlx.core as mx
+        from mlx_audio.tts.models.kokoro import istftnet
+
+        if getattr(istftnet.SineGen, "_speak11_len_fix", False):
+            return
+
+        def _call(self, f0):
+            fn = f0 * mx.arange(1, self.harmonic_num + 2)[None, None, :]
+            sine_waves = self._f02sine(fn) * self.sine_amp
+            uv = self._f02uv(f0)
+            n = min(sine_waves.shape[1], uv.shape[1])
+            sine_waves = sine_waves[:, :n, :]
+            uv = uv[:, :n, :]
+            noise_amp = uv * self.noise_std + (1 - uv) * self.sine_amp / 3
+            noise = noise_amp * mx.random.normal(sine_waves.shape)
+            sine_waves = sine_waves * uv + noise
+            return sine_waves, uv, noise
+
+        istftnet.SineGen.__call__ = _call
+        istftnet.SineGen._speak11_len_fix = True
+        log("applied Kokoro SineGen length-mismatch fix")
+    except Exception as e:  # noqa: BLE001 — patch is best-effort
+        log(f"Kokoro patch skipped (non-fatal): {e}")
+
+
 def load_tts_model():
     """Load Kokoro model into memory."""
     global model
     from mlx_audio.tts.utils import load_model
 
+    _patch_kokoro()
     log("loading model mlx-community/Kokoro-82M-bf16")
     model = load_model("mlx-community/Kokoro-82M-bf16")
     log("model loaded")
