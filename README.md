@@ -39,14 +39,17 @@ The download is tiny because local TTS and AI cleanup are **opt-in** — the fir
 
 > **Build from source:** clone the repo and run `bash build-dmg.sh` (needs Xcode Command Line Tools) to produce the DMG yourself.
 
+> **Updating:** Quoth updates itself. It checks for new releases (automatically once a day, or on demand via **Check for Updates…**), and when one is available it offers to download, verify, and install it in place, then relaunch — no re-dragging. The updater verifies the new build carries the same signing certificate before installing, so a tampered download is rejected and your Accessibility grant survives the update. Turn the automatic check off with **Check Automatically**.
+
 ### First use
 
 Once installed, the **waveform icon** appears in your menu bar. On first launch the app will ask for Accessibility permission — click **Allow** so it can register the global hotkey.
 
 - **Select any text** in any app → press `⌥⇧/` → audio plays
 - **Press `⌥⇧/` again** while audio is playing → stops immediately
+- **Press `⌥Space`** while audio is playing → pause; press again → resume (no need to reselect the text)
 
-The waveform icon pulses while audio is being generated and played, so you always know it's working.
+The waveform icon pulses while audio is being generated and played, and switches to a **pause** glyph while paused, so you always know its state. Open the menu bar dropdown to see an approximate **progress percentage** for the current reading. (`⌥Space` only intercepts the key while audio is playing or paused, so it still types a non-breaking space at all other times.)
 
 Text copied from PDFs, LaTeX documents, and Markdown files is automatically cleaned up before reading -- math equations, SI units, Greek letters, citations, and formatting artifacts are converted to natural spoken language.
 

@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.2.0
 
 ### New features
 
+- **Self-update** — Quoth now checks GitHub for new releases and can update itself in place. **Check for Updates…** in the menu (or an automatic once-a-day check, toggleable via **Check Automatically**) compares the running version against the latest release; when a newer one exists you get a prompt with the release notes and **Install Update** / **Later** / **Skip This Version**. Installing downloads the release DMG, **verifies it satisfies the running app's designated requirement** (pins the exact signing certificate — a tampered or differently-signed build is rejected), swaps the app bundle in place, strips quarantine, and relaunches. Because the update carries the same stable signing identity, the Accessibility grant persists across updates.
+- **Pause / resume hotkey (`⌥Space`)** — pause playback and pick up where you left off without reselecting the text. The menu-bar icon switches to a pause glyph while paused, and the dropdown shows an approximate progress percentage (live while playing, frozen while paused). Playback pauses cleanly via `AVAudioPlayer` in the queue player — no audio glitches — and `⌥Space` is only intercepted while audio is playing or paused, so it still inserts a non-breaking space the rest of the time.
 - **AI cleanup pass** — an optional second pass that runs *after* the rule-based normalizer and rewrites whatever still would not sound right read aloud (leftover symbols, math, units, citation markers, formatting noise) into natural spoken English, without summarizing or changing meaning. Toggle it from the menu bar under **AI Cleanup**.
   - **Local, on-device** by default via MLX (`mlx-lm`), using `mlx-community/gemma-3-4b-it-qat-4bit` — chosen by a head-to-head benchmark as the most faithful *non-thinking* small model (correct currency/units/citations, verbatim passthrough on clean text, sub-2s on Apple Silicon). Override with `LLM_MODEL`.
   - **Optional Ollama backend** — set `LLM_BACKEND=ollama` and `OLLAMA_HOST` (e.g. a workstation on your LAN) to offload cleanup to a local Ollama server.

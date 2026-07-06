@@ -85,6 +85,9 @@ else
     TEXT_FILE="${TMPDIR:-/tmp}/quoth_text"
     STATUS_FILE="${TMPDIR:-/tmp}/quoth_status"
 fi
+# PID of the quoth-audio play-queue process, so the app can signal it (SIGUSR1)
+# to pause/resume without going through this bash wrapper.
+_PLAYER_PID_FILE="${TMPDIR:-/tmp}/quoth_player.pid"
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null)
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
@@ -256,6 +259,9 @@ fi
 
 # Save text for live settings preview (position-aware respeak)
 printf '%s' "$TEXT" > "$TEXT_FILE"
+# Clear any leftover progress/player state from a previous run so the menu-bar
+# app shows 0% (not stale progress) until the first sentence actually plays.
+rm -f "$STATUS_FILE" "$_PLAYER_PID_FILE"
 
 # ── Preflight checks ───────────────────────────────────────────────
 if [ "$TTS_BACKEND" = "elevenlabs" ]; then
@@ -294,6 +300,7 @@ cleanup() {
     [ -n "$_AUDIO_PLAYER_PID" ] && kill "$_AUDIO_PLAYER_PID" 2>/dev/null
     exec 7>&- 2>/dev/null; exec 8<&- 2>/dev/null
     pkill -P $$ 2>/dev/null
+    rm -f "$_PLAYER_PID_FILE"
     rm -f "$TMP_FILE" "$_PREV_TMP_FILE" "${TMP_FILE}.code"
     [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"
     [ -n "$_PREV_TMP_DIR" ] && rm -rf "$_PREV_TMP_DIR"
@@ -618,6 +625,7 @@ if [ -x "$_AUDIO_TOOL" ] && [ -z "$QUOTH_NO_QUEUE_PLAYER" ]; then
     mkfifo "$_AUDIO_IN" "$_AUDIO_OUT"
     "$_AUDIO_TOOL" play-queue < "$_AUDIO_IN" > "$_AUDIO_OUT" &
     _AUDIO_PLAYER_PID=$!
+    echo "$_AUDIO_PLAYER_PID" > "$_PLAYER_PID_FILE"  # let the app signal pause/resume
     exec 7>"$_AUDIO_IN"   # write file paths here
     exec 8<"$_AUDIO_OUT"  # read duration + DONE here
     rm -f "$_AUDIO_IN" "$_AUDIO_OUT"  # safe: open FDs keep pipes alive after unlink

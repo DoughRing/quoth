@@ -72,7 +72,9 @@ private struct PlayItem {
 class QueuePlayer: NSObject, AVAudioPlayerDelegate {
     private var queue: [PlayItem] = []
     private var current: AVAudioPlayer?  // retain the playing instance
+    private var currentItem: PlayItem?   // metadata for the playing instance
     private var playing = false
+    private var paused = false            // toggled by SIGUSR1 (pause hotkey)
     private var stdinOpen = true
 
     func start() {
@@ -115,6 +117,7 @@ class QueuePlayer: NSObject, AVAudioPlayerDelegate {
     private func playNext() {
         guard !queue.isEmpty else {
             current = nil
+            currentItem = nil
             playing = false
             if !stdinOpen { CFRunLoopStop(CFRunLoopGetMain()) }
             return
@@ -122,11 +125,12 @@ class QueuePlayer: NSObject, AVAudioPlayerDelegate {
         playing = true
         let item = queue.removeFirst()
         current = item.player  // retain while playing (delegate is weak)
+        currentItem = item     // metadata for pause/resume status rewrites
 
-        let startPlaying = {
-            let status = "\(item.epoch)\n\(String(format: "%.3f", item.player.duration))\n\(item.offset)\n\(item.sentLen)\n"
-            try? status.write(toFile: item.statusFile, atomically: true, encoding: .utf8)
-            item.player.play()
+        let startPlaying = { [self] in
+            // Hold silently if paused so the sentence begins exactly on resume.
+            writeStatus(item, pausedTime: paused ? 0 : -1)
+            if !paused { item.player.play() }
         }
 
         let delay = Double(item.pauseMs) / 1000.0
@@ -142,6 +146,34 @@ class QueuePlayer: NSObject, AVAudioPlayerDelegate {
         fflush(stdout)
         playNext()
     }
+
+    // ── Pause / resume ───────────────────────────────────────────────
+    // Toggled by SIGUSR1 from the menu-bar app.  Uses AVAudioPlayer.pause()
+    // (glitch-free, keeps position) rather than freezing the process.  Writes a
+    // 5th STATUS_FILE line: the paused position in seconds while paused, or -1
+    // while playing.  On resume the start epoch is rewritten to (now − position)
+    // so the app's wall-clock progress estimate stays accurate afterwards.
+    func togglePause() {
+        paused.toggle()
+        guard let item = currentItem else { return }  // nothing loaded yet
+        if paused {
+            item.player.pause()
+            writeStatus(item, pausedTime: item.player.currentTime)
+        } else {
+            let virtualStart = Date().timeIntervalSince1970 - item.player.currentTime
+            writeStatus(item, pausedTime: -1, epochOverride: virtualStart)
+            item.player.play()
+        }
+    }
+
+    private func writeStatus(_ item: PlayItem, pausedTime: Double, epochOverride: Double? = nil) {
+        let epoch = epochOverride.map { String(format: "%.3f", $0) } ?? item.epoch
+        let status = "\(epoch)\n"
+            + "\(String(format: "%.3f", item.player.duration))\n"
+            + "\(item.offset)\n\(item.sentLen)\n"
+            + "\(String(format: "%.3f", pausedTime))\n"
+        try? status.write(toFile: item.statusFile, atomically: true, encoding: .utf8)
+    }
 }
 
 func runPlayQueue() -> Never {
@@ -149,7 +181,16 @@ func runPlayQueue() -> Never {
     signal(SIGINT) { _ in exit(0) }
     let qp = QueuePlayer()
     qp.start()
+
+    // SIGUSR1 → toggle pause/resume.  Serviced on the main queue (drained by the
+    // run loop below) so the handler can safely touch AVAudioPlayer + write files.
+    signal(SIGUSR1, SIG_IGN)
+    let pauseSignal = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+    pauseSignal.setEventHandler { qp.togglePause() }
+    pauseSignal.resume()
+
     CFRunLoopRun()
+    _ = pauseSignal  // keep the source alive for the run loop's lifetime
     exit(0)
 }
 

@@ -293,10 +293,46 @@ func unmuteOutput() {
 
 private let kHotkeyCode: Int64 = 44
 
+// Pause/resume hotkey: ⌥Space (keycode 49 = spacebar).  ⌥Space normally types a
+// non-breaking space, so we only *consume* it while audio is playing or paused
+// (see pauseHotkeyArmed) — nbsp still works normally whenever Quoth is idle.
+private let kPauseKeyCode: Int64 = 49
+
 // Module-level tap reference so the C callback can re-enable it after a timeout.
 private var globalTap: CFMachPort?
 // Weak ref so the C callback can update the menu bar icon.
 private weak var appDelegateRef: AppDelegate?
+// True while playback is active (playing or paused).  Read locklessly by the
+// event-tap callback to decide whether to swallow ⌥Space; a benign race at the
+// exact start/stop instant only mis-handles a single keystroke.
+private var pauseHotkeyArmed = false
+
+// MARK: - Self-update constants
+private let updateRepo   = "DoughRing/quoth"
+private let updateAPIURL = "https://api.github.com/repos/DoughRing/quoth/releases/latest"
+// Stable per-release asset — release.sh uploads a version-agnostic quoth.dmg
+// alongside the versioned one, so /latest/download/quoth.dmg always resolves.
+private let updateDMGURL = "https://github.com/DoughRing/quoth/releases/latest/download/quoth.dmg"
+
+// Compare dotted numeric versions; true when `remote` is strictly newer than
+// `local`.  Non-numeric suffixes are ignored per component ("1.2.0-dev3" →
+// [1,2,0]); when the numeric parts tie, a local pre-release (contains "-") is
+// treated as older than the same-numbered final release.
+func versionIsNewer(_ remote: String, than local: String) -> Bool {
+    func nums(_ s: String) -> [Int] {
+        s.drop(while: { $0 == "v" || $0 == "V" })
+            .split(separator: ".")
+            .map { Int(String($0.prefix(while: { $0.isNumber }))) ?? 0 }
+    }
+    let r = nums(remote), l = nums(local)
+    for i in 0..<max(r.count, l.count) {
+        let rv = i < r.count ? r[i] : 0
+        let lv = i < l.count ? l[i] : 0
+        if rv != lv { return rv > lv }
+    }
+    // Numeric tie: a final release beats a local pre-release of the same number.
+    return local.contains("-") && !remote.contains("-")
+}
 
 private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     // If the tap was disabled (e.g. callback was too slow), re-enable it.
@@ -310,15 +346,28 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     let code  = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags.intersection([.maskAlternate, .maskShift, .maskControl, .maskCommand])
 
-    guard code == kHotkeyCode, flags == [.maskAlternate, .maskShift] else {
-        return Unmanaged.passRetained(event)
+    // ⌥⇧/ — speak the selection / stop.
+    if code == kHotkeyCode, flags == [.maskAlternate, .maskShift] {
+        // Fire on a background thread — never block the event tap.
+        DispatchQueue.global(qos: .userInitiated).async {
+            appDelegateRef?.handleHotkey()
+        }
+        return nil  // consume the keystroke
     }
 
-    // Fire on a background thread — never block the event tap.
-    DispatchQueue.global(qos: .userInitiated).async {
-        appDelegateRef?.handleHotkey()
+    // ⌥Space — pause/resume.  Only swallowed while playback is active so it
+    // still inserts a non-breaking space at all other times.
+    if code == kPauseKeyCode, flags == [.maskAlternate], pauseHotkeyArmed {
+        // Ignore auto-repeat so holding the key doesn't rapidly flip pause state.
+        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+            DispatchQueue.global(qos: .userInitiated).async {
+                appDelegateRef?.togglePause()
+            }
+        }
+        return nil  // consume the keystroke
     }
-    return nil  // consume the keystroke
+
+    return Unmanaged.passRetained(event)
 }
 
 // MARK: - App delegate
@@ -329,6 +378,18 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private var accessTimer: Timer?
     private var animTimer:   Timer?
     private var animPhase:   Double = 0
+
+    // Pause state (main-thread only).  isPaused mirrors the play-queue process's
+    // AVAudioPlayer, kept in sync because every SIGUSR1 we send toggles both.
+    private var isPaused = false
+    private var isPreviewing = false      // suppress progress for throwaway previews
+    private var progressTimer: Timer?     // live-updates the progress menu item
+
+    // Self-update state (main-thread only).
+    private var availableVersion: String?     // set once a newer release is seen
+    private var updateInProgress = false      // guards against re-entrant installs
+    private var updaterHUD: NSWindow?
+    private var updaterHUDLabel: NSTextField?
 
     // Respeak state — synchronized via speakLock
     private var speakGeneration = 0
@@ -363,6 +424,14 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         updateTTSDaemon()
         updateLLMDaemon()
         fetchCredits()
+
+        // Background update check shortly after launch (throttled to once/day;
+        // silent unless a newer, non-skipped release is found).
+        if autoUpdateEnabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                self?.checkForUpdates(userInitiated: false)
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -422,6 +491,23 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             updateLLMDaemon()
         }
         fetchCredits()
+
+        // Refresh progress now and keep it live while the menu stays open.
+        // .common mode is required so the timer fires during menu event-tracking
+        // (a default-mode timer would be starved until the menu closes).
+        updateProgressMenuItem()
+        updatePauseMenuItem()
+        progressTimer?.invalidate()
+        let t = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+            self?.updateProgressMenuItem()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        progressTimer = t
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        progressTimer?.invalidate()
+        progressTimer = nil
     }
 
     func setSpeaking(_ active: Bool) {
@@ -429,19 +515,46 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         // when the hotkey fires while a previous speak.sh is still running).
         animTimer?.invalidate()
         animTimer = nil
+        isPaused = false
+        pauseHotkeyArmed = active
 
         if active {
-            animPhase = 0
-            statusItem.button?.image = waveformFrame(phase: 0)
-            animTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                guard let self = self else { return }
-                self.animPhase += 0.5
-                self.statusItem.button?.image = self.waveformFrame(phase: self.animPhase)
-            }
+            startWaveformAnimation()
         } else {
             statusItem.button?.image = NSImage(
                 systemSymbolName: "waveform", accessibilityDescription: "Quoth")
+            updateProgressMenuItem()   // hide progress once stopped
+            updatePauseMenuItem()
         }
+    }
+
+    private func startWaveformAnimation() {
+        animTimer?.invalidate()
+        animPhase = 0
+        statusItem.button?.image = waveformFrame(phase: 0)
+        animTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            self.animPhase += 0.5
+            self.statusItem.button?.image = self.waveformFrame(phase: self.animPhase)
+        }
+    }
+
+    // Reflect a pause/resume in the menu-bar icon: a static pause glyph while
+    // paused, the animated waveform while playing.
+    private func setPaused(_ paused: Bool) {
+        isPaused = paused
+        if paused {
+            animTimer?.invalidate()
+            animTimer = nil
+            let img = NSImage(systemSymbolName: "pause.fill",
+                              accessibilityDescription: "Quoth (paused)")
+            img?.isTemplate = true
+            statusItem.button?.image = img
+        } else {
+            startWaveformAnimation()
+        }
+        updateProgressMenuItem()
+        updatePauseMenuItem()
     }
 
     private func waveformFrame(phase: Double) -> NSImage {
@@ -494,6 +607,32 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
             runSpeak()
         }
+    }
+
+    // Pause/resume the current reading (⌥Space).  Signals the play-queue process
+    // directly — it flips its AVAudioPlayer and we mirror the state locally.  A
+    // no-op when nothing is playing or the queue player isn't in use (afplay
+    // fallback, which can't pause cleanly).
+    func togglePause() {
+        speakLock.lock()
+        let speaking = isSpeakingFlag
+        speakLock.unlock()
+        guard speaking, let pid = readPlayerPID() else { return }
+        guard kill(pid, SIGUSR1) == 0 else { return }
+        DispatchQueue.main.async { [self] in
+            setPaused(!isPaused)
+        }
+    }
+
+    // PID of the quoth-audio play-queue process (written by speak.sh), verified
+    // alive.  Returns nil when there is no live queue player to signal.
+    private func readPlayerPID() -> pid_t? {
+        let path = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("quoth_player.pid")
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8),
+              let pid = pid_t(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              pid > 0, kill(pid, 0) == 0 else { return nil }
+        return pid
     }
 
     private func installHotkey() {
@@ -557,7 +696,11 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         isSpeakingFlag = true
         speakLock.unlock()
 
-        DispatchQueue.main.async { self.setSpeaking(true) }
+        let previewing = extraEnv["QUOTH_PREVIEW"] != nil
+        DispatchQueue.main.async {
+            self.isPreviewing = previewing
+            self.setSpeaking(true)
+        }
 
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let task = Process()
@@ -757,9 +900,14 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         stopSpeaking()
     }
 
-    // Enable the "Stop Speaking" menu item only while audio is actually playing.
+    @objc private func togglePauseFromMenu() {
+        togglePause()
+    }
+
+    // Enable "Stop Speaking" and "Pause/Resume" only while audio is playing.
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(stopSpeakingFromMenu) {
+        if item.action == #selector(stopSpeakingFromMenu) ||
+           item.action == #selector(togglePauseFromMenu) {
             speakLock.lock()
             let speaking = isSpeakingFlag
             speakLock.unlock()
@@ -791,8 +939,15 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             return text  // invalid status → restart from beginning
         }
 
-        let elapsed = Date().timeIntervalSince1970 - startTime
-        let ratio = min(max(elapsed / duration, 0), 1)
+        // Honor a frozen paused position (5th line) so resuming after a settings
+        // change while paused doesn't skip ahead by the paused wall-clock time.
+        let ratio: Double
+        if lines.count >= 5, let pausedTime = TimeInterval(lines[4]), pausedTime >= 0 {
+            ratio = min(max(pausedTime / duration, 0), 1)
+        } else {
+            let elapsed = Date().timeIntervalSince1970 - startTime
+            ratio = min(max(elapsed / duration, 0), 1)
+        }
 
         // For short texts, restart from beginning
         if text.count < 100 { return text }
@@ -843,6 +998,43 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         let resumeIdx = text.index(text.startIndex, offsetBy: resumePos)
         let remaining = String(text[resumeIdx...]).trimmingCharacters(in: .whitespaces)
         return remaining.isEmpty ? text : remaining
+    }
+
+    // Approximate fraction (0…1) of the full text read so far: the current
+    // sentence's char offset plus an intra-sentence ratio — frozen at the paused
+    // position when paused, else interpolated from wall-clock.  nil when there's
+    // nothing to report; 0 while the first sentence is still generating.
+    func currentProgressFraction() -> Double? {
+        let tmp = NSTemporaryDirectory() as NSString
+        let textPath = tmp.appendingPathComponent("quoth_text")
+        let statusPath = tmp.appendingPathComponent("quoth_status")
+
+        guard let text = try? String(contentsOfFile: textPath, encoding: .utf8),
+              !text.isEmpty else { return nil }
+        let total = text.count
+        guard total > 0 else { return nil }
+
+        guard let statusStr = try? String(contentsOfFile: statusPath, encoding: .utf8) else {
+            return 0  // no status yet → 0%
+        }
+        let lines = statusStr.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        guard lines.count >= 4,
+              let epoch = TimeInterval(lines[0]),
+              let duration = TimeInterval(lines[1]),
+              let offset = Int(lines[2]),
+              let sentLen = Int(lines[3]),
+              duration > 0 else { return 0 }
+
+        let ratio: Double
+        if lines.count >= 5, let pausedTime = Double(lines[4]), pausedTime >= 0 {
+            ratio = min(max(pausedTime / duration, 0), 1)   // frozen while paused
+        } else {
+            let elapsed = Date().timeIntervalSince1970 - epoch
+            ratio = min(max(elapsed / duration, 0), 1)
+        }
+
+        let pos = Double(offset) + Double(max(sentLen, 0)) * ratio
+        return min(max(pos / Double(total), 0), 1)
     }
 
     func respeak() {
@@ -911,6 +1103,23 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private func rebuildMenu() {
         let menu = NSMenu()
         menu.delegate = self
+
+        // Playback progress — hidden while idle; shown and live-updated while the
+        // menu is open during playback/pause (see updateProgressMenuItem).
+        let progressItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        progressItem.tag = 998
+        progressItem.isEnabled = false
+        progressItem.isHidden = true
+        menu.addItem(progressItem)
+
+        // Pause / Resume — ⌥Space toggles this too.  Enabled only while speaking.
+        let pauseToggle = NSMenuItem(
+            title:  "Pause  (⌥Space)",
+            action: #selector(togglePauseFromMenu),
+            keyEquivalent: "")
+        pauseToggle.target = self
+        pauseToggle.tag = 997
+        menu.addItem(pauseToggle)
 
         // Stop — cut off the current reading.  Enabled only while speaking
         // (see validateMenuItem); ⌥⇧/ still toggles stop as well.
@@ -1007,9 +1216,27 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
         menu.addItem(.separator())
 
+        // ── Updates ──
+        menu.addItem(hintItem("Quoth \(currentVersion)"))
+        let updateItem = NSMenuItem(
+            title:  "Check for Updates\u{2026}",
+            action: #selector(checkForUpdatesFromMenu),
+            keyEquivalent: "")
+        updateItem.target = self
+        updateItem.tag = 996
+        menu.addItem(updateItem)
+        let autoUpdItem = NSMenuItem(
+            title:  "Check Automatically",
+            action: #selector(toggleAutoUpdate),
+            keyEquivalent: "")
+        autoUpdItem.target = self
+        autoUpdItem.state = autoUpdateEnabled ? .on : .off
+        menu.addItem(autoUpdItem)
+        menu.addItem(.separator())
+
         if !AXIsProcessTrusted() {
             let warn = NSMenuItem(
-                title:          "⚠️  Enable Accessibility for ⌥⇧/",
+                title:          "⚠️  Enable Accessibility for ⌥⇧/ & ⌥Space",
                 action:         #selector(requestAccessibility),
                 keyEquivalent:  "")
             warn.target = self
@@ -1022,6 +1249,9 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
                               keyEquivalent: "q")
         menu.addItem(quit)
         statusItem.menu = menu
+        updateProgressMenuItem()   // reflect current state if rebuilt mid-playback
+        updatePauseMenuItem()
+        updateUpdateMenuItem()
     }
 
     // MARK: Menu builders
@@ -1540,6 +1770,373 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         let lStr = fmt.string(from: NSNumber(value: limit)) ?? "\(limit)"
         creditsItem.title = "Credits: \(rStr) / \(lStr)"
         creditsItem.isHidden = false
+    }
+
+    // MARK: - Playback progress / pause menu items
+
+    private func updateProgressMenuItem() {
+        guard let item = statusItem.menu?.item(withTag: 998) else { return }
+        speakLock.lock()
+        let speaking = isSpeakingFlag
+        speakLock.unlock()
+        guard speaking, !isPreviewing, let frac = currentProgressFraction() else {
+            item.isHidden = true
+            return
+        }
+        let pct = Int((frac * 100).rounded())
+        item.title = "\(isPaused ? "Paused" : "Playing")  \(progressBar(frac))  \(pct)%"
+        item.isHidden = false
+    }
+
+    private func updatePauseMenuItem() {
+        guard let item = statusItem.menu?.item(withTag: 997) else { return }
+        item.title = isPaused ? "Resume  (⌥Space)" : "Pause  (⌥Space)"
+    }
+
+    // A tiny 10-cell text bar, e.g. "▰▰▰▰▱▱▱▱▱▱", to visualise the percentage.
+    private func progressBar(_ frac: Double) -> String {
+        let cells = 10
+        let filled = min(max(Int((frac * Double(cells)).rounded()), 0), cells)
+        return String(repeating: "▰", count: filled)
+            + String(repeating: "▱", count: cells - filled)
+    }
+
+    // MARK: - Self-update
+
+    private var currentVersion: String {
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }
+
+    private var autoUpdateEnabled: Bool {
+        get { (UserDefaults.standard.object(forKey: "AutoUpdateCheck") as? Bool) ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "AutoUpdateCheck") }
+    }
+
+    @objc private func checkForUpdatesFromMenu() {
+        checkForUpdates(userInitiated: true)
+    }
+
+    @objc private func toggleAutoUpdate() {
+        autoUpdateEnabled.toggle()
+        rebuildMenu()
+    }
+
+    private func updateUpdateMenuItem() {
+        guard let item = statusItem.menu?.item(withTag: 996) else { return }
+        item.title = availableVersion.map { "Install Update \($0)\u{2026}" } ?? "Check for Updates\u{2026}"
+    }
+
+    // Query GitHub for the latest release.  Manual checks always report the
+    // result; automatic checks are throttled to once/day and stay silent unless
+    // a newer, non-skipped release exists.
+    private func checkForUpdates(userInitiated: Bool) {
+        if updateInProgress { return }
+        if !userInitiated {
+            let last = UserDefaults.standard.double(forKey: "LastUpdateCheck")
+            if last > 0, Date().timeIntervalSince1970 - last < 24 * 3600 { return }
+        }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "LastUpdateCheck")
+
+        guard let url = URL(string: updateAPIURL) else { return }
+        var req = URLRequest(url: url)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Quoth/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 15
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            guard let data = data, err == nil,
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let tag = json["tag_name"] as? String else {
+                if userInitiated {
+                    DispatchQueue.main.async {
+                        self.showUpdateAlert(title: "Couldn’t check for updates",
+                                             text: "Please check your connection and try again.",
+                                             warning: true)
+                    }
+                }
+                return
+            }
+            let notes   = (json["body"] as? String) ?? ""
+            let htmlURL = (json["html_url"] as? String)
+                ?? "https://github.com/\(updateRepo)/releases/latest"
+            DispatchQueue.main.async {
+                self.handleLatest(tag: tag, notes: notes, htmlURL: htmlURL,
+                                  userInitiated: userInitiated)
+            }
+        }.resume()
+    }
+
+    private func handleLatest(tag: String, notes: String, htmlURL: String, userInitiated: Bool) {
+        let newer = versionIsNewer(tag, than: currentVersion)
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        availableVersion = newer ? version : nil
+        updateUpdateMenuItem()
+
+        guard newer else {
+            if userInitiated {
+                showUpdateAlert(title: "You’re up to date",
+                                text: "Quoth \(currentVersion) is the latest version.",
+                                warning: false)
+            }
+            return
+        }
+        // Honor "Skip This Version" for automatic checks only.
+        if !userInitiated,
+           UserDefaults.standard.string(forKey: "SkippedVersion") == version { return }
+
+        presentUpdatePrompt(version: version, notes: notes, htmlURL: htmlURL)
+    }
+
+    private func presentUpdatePrompt(version: String, notes: String, htmlURL: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Quoth \(version) is available"
+        var info = "You have \(currentVersion)."
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let snippet = trimmed.count > 700 ? String(trimmed.prefix(700)) + "…" : trimmed
+            info += "\n\n\(snippet)"
+        }
+        info += "\n\nRelease notes: \(htmlURL)"
+        alert.informativeText = info
+        alert.addButton(withTitle: "Install Update")
+        alert.addButton(withTitle: "Later")
+        alert.addButton(withTitle: "Skip This Version")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            startUpdate(version: version)
+        case .alertThirdButtonReturn:
+            UserDefaults.standard.set(version, forKey: "SkippedVersion")
+            availableVersion = nil
+            updateUpdateMenuItem()
+        default:
+            break  // Later — keep the menu item nudging.
+        }
+    }
+
+    private func showUpdateAlert(title: String, text: String, warning: Bool) {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.alertStyle = warning ? .warning : .informational
+        a.addButton(withTitle: "OK")
+        a.runModal()
+    }
+
+    // Download → verify → stage → hand off to a detached swap helper → quit.
+    private func startUpdate(version: String) {
+        guard !updateInProgress else { return }
+        // Only self-update a real .app bundle (no-op for the dev binary).
+        guard Bundle.main.bundlePath.hasSuffix(".app") else {
+            showUpdateAlert(title: "Can’t self-update",
+                            text: "Quoth isn’t running from an app bundle. Download the latest DMG from GitHub.",
+                            warning: true)
+            return
+        }
+        updateInProgress = true
+        stopSpeaking()                     // don't leave audio running through a restart
+        showUpdaterHUD("Downloading Quoth \(version)…")
+
+        guard let url = URL(string: updateDMGURL) else { finishFailure("Invalid update URL."); return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 120
+        req.setValue("Quoth/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.downloadTask(with: req) { [weak self] tmp, resp, err in
+            guard let self = self else { return }
+            guard let tmp = tmp, err == nil,
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+                self.finishFailure("Download failed. Please try again later.")
+                return
+            }
+            do {
+                let work = self.updateWorkDir
+                try? FileManager.default.removeItem(atPath: work)
+                try FileManager.default.createDirectory(atPath: work, withIntermediateDirectories: true)
+                let dmg = (work as NSString).appendingPathComponent("quoth.dmg")
+                try FileManager.default.moveItem(atPath: tmp.path, toPath: dmg)
+                self.performInstall(dmgPath: dmg, version: version)
+            } catch {
+                self.finishFailure("Couldn’t save the update.")
+            }
+        }.resume()
+    }
+
+    private var updateWorkDir: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/quoth/.update")
+    }
+
+    // Runs on a background queue (URLSession completion).  Mounts the DMG,
+    // verifies the new app is signed by the same identity as the running one,
+    // stages a copy, then launches the swap helper.
+    private func performInstall(dmgPath: String, version: String) {
+        DispatchQueue.main.async { self.setUpdaterHUD("Verifying…") }
+        let work = updateWorkDir
+        let mount = (work as NSString).appendingPathComponent("mnt")
+        try? FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: true)
+
+        guard runTool("/usr/bin/hdiutil",
+                      ["attach", "-nobrowse", "-quiet", "-mountpoint", mount, dmgPath]).status == 0 else {
+            finishFailure("Couldn’t open the update image."); return
+        }
+        let newApp = (mount as NSString).appendingPathComponent("Quoth.app")
+        defer { _ = runTool("/usr/bin/hdiutil", ["detach", "-quiet", "-force", mount]) }
+
+        guard FileManager.default.fileExists(atPath: newApp) else {
+            finishFailure("The update image is missing Quoth.app."); return
+        }
+        guard verifyUpdateSignature(newApp: newApp) else {
+            finishFailure("The update’s code signature couldn’t be verified. Installation was cancelled for safety.")
+            return
+        }
+        // Stage a copy so the DMG can be detached before the swap.
+        let staged = (work as NSString).appendingPathComponent("Quoth.app")
+        try? FileManager.default.removeItem(atPath: staged)
+        guard runTool("/usr/bin/ditto", [newApp, staged]).status == 0 else {
+            finishFailure("Couldn’t stage the update."); return
+        }
+        _ = runTool("/usr/bin/xattr", ["-dr", "com.apple.quarantine", staged])
+
+        DispatchQueue.main.async {
+            self.setUpdaterHUD("Installing…")
+            self.launchSwapHelperAndQuit(staged: staged, dmgPath: dmgPath)
+        }
+    }
+
+    // Verify the downloaded update before installing it.  First a structural
+    // integrity check, then — crucially — the update must satisfy the *running*
+    // app's designated requirement, which pins the exact signing certificate by
+    // hash.  A tampered or differently-signed image (even a look-alike cert with
+    // the same name) fails and the install is aborted.
+    private func verifyUpdateSignature(newApp: String) -> Bool {
+        guard runTool("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp]).status == 0
+        else { return false }
+        guard let req = designatedRequirement(Bundle.main.bundlePath) else {
+            return true   // running app has no requirement (ad-hoc/dev) → don't block
+        }
+        return runTool("/usr/bin/codesign", ["--verify", "-R=\(req)", newApp]).status == 0
+    }
+
+    // The bundle's designated requirement, e.g.
+    //   identifier "com.quoth.app" and certificate leaf = H"…"
+    private func designatedRequirement(_ path: String) -> String? {
+        let out = runTool("/usr/bin/codesign", ["-d", "-r-", path]).output   // prints to stderr
+        for line in out.components(separatedBy: .newlines) {
+            if let r = line.range(of: "designated => ") {
+                let req = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                return req.isEmpty ? nil : req
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func runTool(_ path: String, _ args: [String]) -> (status: Int32, output: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: path)
+        task.arguments = args
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        do { try task.run() } catch { return (-1, "") }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return (task.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    // Write a small helper that waits for this process to exit, swaps the staged
+    // bundle into place, relaunches, and cleans up — then quit so it can proceed.
+    private func launchSwapHelperAndQuit(staged: String, dmgPath: String) {
+        let dest = Bundle.main.bundlePath
+        let pid  = ProcessInfo.processInfo.processIdentifier
+        let parent = (dest as NSString).deletingLastPathComponent
+        let script = (updateWorkDir as NSString).appendingPathComponent("swap.sh")
+
+        // Swap command; escalate via osascript only if the destination isn't
+        // directly writable (e.g. Quoth lives in a protected /Applications).
+        let swap: String
+        if FileManager.default.isWritableFile(atPath: parent) {
+            swap = "rm -rf \(shq(dest)) && ditto \(shq(staged)) \(shq(dest))"
+        } else {
+            let inner = "rm -rf \(shqd(dest)) && /usr/bin/ditto \(shqd(staged)) \(shqd(dest))"
+            swap = "osascript -e 'do shell script \"\(inner)\" with administrator privileges'"
+        }
+
+        let body = """
+        #!/bin/bash
+        # Quoth self-update helper (auto-generated; safe to delete).
+        for _ in $(seq 1 200); do kill -0 \(pid) 2>/dev/null || break; sleep 0.1; done
+        if \(swap); then
+            /usr/bin/xattr -dr com.apple.quarantine \(shq(dest)) 2>/dev/null
+            /usr/bin/open \(shq(dest))
+        else
+            /usr/bin/open \(shq(dest)) 2>/dev/null   # fall back to relaunching the old app
+        fi
+        rm -rf \(shq(staged)) \(shq(dmgPath)) \(shq((updateWorkDir as NSString).appendingPathComponent("mnt")))
+        rm -f \(shq(script))
+        """
+        do { try body.write(toFile: script, atomically: true, encoding: .utf8) }
+        catch { finishFailure("Couldn’t prepare the installer."); return }
+
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/bash")
+        task.arguments = [script]
+        task.standardInput  = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError  = FileHandle.nullDevice
+        do { try task.run() } catch { finishFailure("Couldn’t start the installer."); return }
+
+        closeUpdaterHUD()
+        NSApp.terminate(nil)   // helper is waiting on our PID — swaps once we're gone
+    }
+
+    private func finishFailure(_ message: String) {
+        DispatchQueue.main.async {
+            self.closeUpdaterHUD()
+            self.updateInProgress = false
+            self.showUpdateAlert(title: "Update", text: message, warning: true)
+        }
+    }
+
+    // Single-quote a string for bash.
+    private func shq(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    // Escape a path for the inner double-quoted string of an AppleScript
+    // `do shell script` (backslash then double-quote).
+    private func shqd(_ s: String) -> String {
+        "\\\"" + s.replacingOccurrences(of: "\\", with: "\\\\")
+                  .replacingOccurrences(of: "\"", with: "\\\\\\\"") + "\\\""
+    }
+
+    // ── Update progress HUD ──
+    private func showUpdaterHUD(_ message: String) {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 96),
+                         styleMask: [.titled], backing: .buffered, defer: false)
+        w.title = "Quoth Update"
+        w.isReleasedWhenClosed = false
+        w.level = .floating
+        w.center()
+        let spinner = NSProgressIndicator(frame: NSRect(x: 20, y: 36, width: 24, height: 24))
+        spinner.style = .spinning
+        spinner.startAnimation(nil)
+        let label = NSTextField(labelWithString: message)
+        label.frame = NSRect(x: 56, y: 38, width: 244, height: 20)
+        w.contentView?.addSubview(spinner)
+        w.contentView?.addSubview(label)
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        updaterHUD = w
+        updaterHUDLabel = label
+    }
+
+    private func setUpdaterHUD(_ message: String) { updaterHUDLabel?.stringValue = message }
+
+    private func closeUpdaterHUD() {
+        updaterHUD?.close()
+        updaterHUD = nil
+        updaterHUDLabel = nil
     }
 
     // MARK: - API Key Management
