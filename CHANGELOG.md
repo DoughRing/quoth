@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- **Cold-start local TTS no longer runs Kokoro unpatched.** When the TTS daemon was unavailable, `speak.sh` fell back to `python -m mlx_audio.tts.generate`, which bypassed both of the daemon's Kokoro patches. On that path the iSTFTNet `SineGen` crash was live again (and because only a *first*-sentence failure raises a dialog, every later sentence was dropped in silence), and **Voice Mixer blend specs failed outright** — mlx-audio tried to load a voice file literally named `am_eric:0.6.safetensors`. The fallback now goes through a new `tts_server.py --oneshot` mode, so it applies exactly the same patches as the daemon.
+
+### Infrastructure
+
+- **`mlx-audio` is pinned** to `0.4.4` in `install-local.sh`. The daemon monkeypatches mlx-audio internals (the `SineGen` length-mismatch crash fix and weighted voice blending); an unpinned `pip install mlx-audio` let a future release silently no-op them. An existing venv that has drifted off the pin is repinned on the next install.
+- **Patch failures are now fatal instead of a log line.** Both patches previously swallowed any exception and logged "skipped (non-fatal)", so a refactor upstream would silently reinstate the dropped-sentence bug. They now raise `PatchError`, a new `_verify_patches()` confirms the patched methods are actually ours (not just that a sentinel flag is set), and the daemon exits non-zero rather than serving audio that can lose sentences without telling anyone. The reason is written to `~/.local/share/quoth/tts_fatal` so the failure dialog names the actual cause and the fix. A version mismatch that still verifies cleanly warns in the log rather than blocking.
+- Test suite: added a `mlx-audio pin and patch strictness` section (22 checks, including a cross-file assert that the pin in `install-local.sh` matches `REQUIRED_MLX_AUDIO` in `tts_server.py`, and functional checks that a moved mlx-audio internal or a foreign override raises `PatchError`). Existing local-TTS mocks now fake `--oneshot` instead of `mlx_audio.tts.generate`.
+
 ## v1.2.0
 
 ### New features

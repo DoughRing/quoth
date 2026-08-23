@@ -487,13 +487,19 @@ printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"      # no-op playback
 # python3 stub: handle mlx_audio calls by creating fake wav; pass through otherwise
 cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot; fake that.
+_out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "quoth.wav"
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+for arg in "\$@"; do
+    if [ "\$arg" = "--oneshot" ]; then
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
 done
-exit 1  # fail non-mlx_audio calls (e.g. daemon) so tests use fallback path
+exit 1  # fail everything else (e.g. daemon start) so tests use the fallback
 PYSTUB
 chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/afplay" "$_STUBS/python3"
 
@@ -529,12 +535,21 @@ STUB
 # python3 stub: track mlx_audio calls, block daemon, pass through json calls
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
         touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "quoth.wav"
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -642,9 +657,9 @@ STUB
 cat > "$_STUBS/python3" << 'PYSTUB'
 #!/bin/bash
 for arg in "$@"; do
-    [ "$arg" = "mlx_audio.tts.generate" ] && exit 1
+    [ "$arg" = "--oneshot" ] && exit 1   # one-shot local TTS fails
 done
-exit 1  # fail non-mlx_audio calls (e.g. daemon) so tests use fallback path
+exit 1  # fail everything else (e.g. daemon start) too
 PYSTUB
 chmod +x "$_STUBS"/*
 
@@ -691,12 +706,21 @@ CURLSTUB
 # python3: handle mlx_audio (for fallback), block daemon, pass through json calls
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
         touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "quoth.wav"
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -728,10 +752,19 @@ rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
 # Replace python3 stub with one that fails for mlx_audio
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
         exit 1  # simulate local TTS failure
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -886,13 +919,19 @@ STUB
 # python3: handle mlx_audio (create fake wav) and pass through otherwise
 cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot; fake that.
+_out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "quoth.wav"
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+for arg in "\$@"; do
+    if [ "\$arg" = "--oneshot" ]; then
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
 done
-exit 1  # fail non-mlx_audio calls (e.g. daemon) so tests use fallback path
+exit 1  # fail everything else (e.g. daemon start) so tests use the fallback
 PYSTUB
 chmod +x "$_STUBS"/*
 
@@ -942,12 +981,21 @@ STUB
 # python3 stub: track mlx_audio calls, block daemon, pass through json calls
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
         touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "quoth.wav"
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -1007,12 +1055,21 @@ printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"
 # python3: handle mlx_audio for fallback, block daemon, pass through json calls
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
         touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "quoth.wav"
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -1069,8 +1126,13 @@ STUB
 # python3: capture the --lang_code argument
 cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
+_out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+for arg in "\$@"; do
+    if [ "\$arg" = "--oneshot" ]; then
         # Capture lang_code
         prev=""
         for a in "\$@"; do
@@ -1079,7 +1141,7 @@ for arg in "\$@"; do
             fi
             prev="\$a"
         done
-        printf "RIFF" > "quoth.wav"
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
 done
@@ -1713,15 +1775,14 @@ if [ "${1:-}" = "--fast" ] || [ ! -x "$VENV_PY" ]; then
 else
     _TTS_TMPD=$(mktemp -d /tmp/quoth_test_tts_XXXXXXXXXX)
     _tts_ok="no"
-    if (cd "$_TTS_TMPD" && "$VENV_PY" -m mlx_audio.tts.generate \
-            --model mlx-community/Kokoro-82M-bf16 \
-            --text "test" \
+    # Exercise the real cold-start path (tts_server.py --oneshot), so this
+    # covers the Kokoro patches and arg plumbing, not just mlx-audio itself.
+    if printf 'test' | "$VENV_PY" "$SCRIPT_DIR/tts_server.py" --oneshot \
             --voice af_heart \
             --speed 1.00 \
             --lang_code a \
-            --file_prefix quoth \
-            --audio_format wav \
-            --join_audio >/dev/null 2>&1) && [ -s "$_TTS_TMPD/quoth.wav" ]; then
+            --out "$_TTS_TMPD/quoth.wav" >/dev/null 2>&1 \
+            && [ -s "$_TTS_TMPD/quoth.wav" ]; then
         _tts_ok="yes"
     fi
     rm -rf "$_TTS_TMPD"
@@ -1786,8 +1847,8 @@ check "tts_server.py: flock prevents multiple daemons" \
 check "speak.sh: run_local_tts references daemon socket" \
     "yes" "$(grep -q 'TTS_SOCK' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh: daemon fallback to direct invocation" \
-    "yes" "$(grep -q 'falling back to direct invocation' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: daemon fallback to one-shot invocation" \
+    "yes" "$(grep -q 'falling back to one-shot invocation' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 check "speak.sh: start_tts_daemon function exists" \
     "yes" "$(grep -q 'start_tts_daemon' "$SPEAK_SH" && echo "yes" || echo "no")"
@@ -1893,6 +1954,133 @@ check "tts_server.py: mx.metal.clear_cache in handle_client" \
 
 check "tts_server.py: deletes segments and audio arrays" \
     "yes" "$(grep -q 'del segments, audio' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+# ── 33b. mlx-audio pin + Kokoro patch strictness ─────────────────
+# tts_server.py monkeypatches mlx-audio internals.  If a version bump moves
+# those internals the patches must FAIL LOUDLY, not silently no-op: without
+# the SineGen fix Kokoro dies mid-text and speak.sh drops the remaining
+# sentences without telling anyone.
+
+section "mlx-audio pin and patch strictness"
+
+_INSTALL_LOCAL="$SCRIPT_DIR/install-local.sh"
+
+check "install-local.sh: pins mlx-audio to an exact version" \
+    "yes" "$(grep -q 'mlx-audio==\$MLX_AUDIO_VERSION' "$_INSTALL_LOCAL" && echo "yes" || echo "no")"
+
+check "install-local.sh: no unpinned 'pip install mlx-audio'" \
+    "yes" "$(grep -qE 'pip" install mlx-audio( |$)' "$_INSTALL_LOCAL" && echo "no" || echo "yes")"
+
+check "install-local.sh: repins an existing venv that drifted" \
+    "yes" "$(grep -q 'Repinning mlx-audio' "$_INSTALL_LOCAL" && echo "yes" || echo "no")"
+
+# The pin lives in two files; a mismatch would defeat the whole point.
+_PIN_SH=$(grep -m1 '^MLX_AUDIO_VERSION=' "$_INSTALL_LOCAL" | cut -d'"' -f2)
+_PIN_PY=$(grep -m1 '^REQUIRED_MLX_AUDIO = ' "$TTS_SERVER" | cut -d'"' -f2)
+check "pin matches between install-local.sh and tts_server.py" "$_PIN_SH" "$_PIN_PY"
+check "pin is a non-empty version string" \
+    "yes" "$(echo "$_PIN_SH" | grep -qE '^[0-9]+\.[0-9]+' && echo "yes" || echo "no")"
+
+check "tts_server.py: PatchError exists" \
+    "yes" "$(grep -q 'class PatchError' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: patches no longer swallowed as non-fatal" \
+    "yes" "$(grep -q 'patch skipped (non-fatal)' "$TTS_SERVER" && echo "no" || echo "yes")"
+
+check "tts_server.py: _verify_patches asserts patches took effect" \
+    "yes" "$(grep -q 'def _verify_patches' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: verify checks the methods are ours, not just sentinels" \
+    "yes" "$(grep -q '__module__.*!= __name__' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: apply_patches shared by daemon and one-shot" \
+    "yes" "$(grep -q 'def apply_patches' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: warns when mlx-audio version drifts off the pin" \
+    "yes" "$(grep -q 'def _check_mlx_audio_version' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: startup failure recorded in FATAL_FILE" \
+    "yes" "$(grep -q 'def _write_fatal' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: stale fatal reason cleared on healthy start" \
+    "yes" "$(grep -q '_clear_fatal()' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: PatchError exits non-zero (not a lock-conflict 0)" \
+    "yes" "$(grep -q 'sys.exit(3)' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: --oneshot mode exists" \
+    "yes" "$(grep -q '"--oneshot" in sys.argv' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+check "tts_server.py: --oneshot writes to --out, not parsed stdout" \
+    "yes" "$(grep -q 'requires --out PATH' "$TTS_SERVER" && echo "yes" || echo "no")"
+
+# speak.sh's cold-start fallback must run PATCHED Kokoro.  Calling
+# `python -m mlx_audio.tts.generate` runs it unpatched: the SineGen crash
+# returns and Voice Mixer blend specs fail outright.
+check "speak.sh: fallback goes through tts_server.py --oneshot" \
+    "yes" "$(grep -q 'tts_server.py" --oneshot' "$SPEAK_SH" && echo "yes" || echo "no")"
+
+# Comments may still mention it (they explain why it is gone) -- only real
+# code lines matter here.
+check "speak.sh: fallback no longer calls mlx_audio.tts.generate directly" \
+    "yes" "$(grep -vE '^[[:space:]]*#' "$SPEAK_SH" | grep -q 'mlx_audio.tts.generate' && echo "no" || echo "yes")"
+
+check "speak.sh: failure dialog shows the daemon's fatal reason" \
+    "yes" "$(grep -q 'TTS_FATAL_FILE' "$SPEAK_SH" && echo "yes" || echo "no")"
+
+# Functional checks — need the real mlx-audio in the dev venv.
+if "$VENV_PYTHON" -c "import mlx_audio" 2>/dev/null; then
+    _PATCH_PROBE=$("$VENV_PYTHON" - "$TTS_SERVER" <<'PYEOF' 2>/dev/null
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("tts_server", sys.argv[1])
+ts = importlib.util.module_from_spec(spec); sys.modules["tts_server"] = ts
+spec.loader.exec_module(ts)
+from mlx_audio.tts.models.kokoro import istftnet
+from mlx_audio.tts.models.kokoro.pipeline import KokoroPipeline
+
+out = []
+# 1. patches apply and verify against the pinned version
+try:
+    ts.apply_patches()
+    out.append("applied" if (getattr(istftnet.SineGen, "_quoth_len_fix", False)
+                             and getattr(KokoroPipeline, "_quoth_blend", False)) else "sentinel-missing")
+except Exception as e:
+    out.append(f"raised:{e.__class__.__name__}")
+# 2. a moved internal is fatal, not a silent skip
+saved = istftnet.SineGen._f02sine
+del istftnet.SineGen._f02sine
+del istftnet.SineGen._quoth_len_fix
+try:
+    ts._patch_kokoro()
+    out.append("no-error")
+except ts.PatchError:
+    out.append("PatchError")
+except Exception as e:
+    out.append(f"wrong:{e.__class__.__name__}")
+istftnet.SineGen._f02sine = saved
+# 3. a foreign override after patching is caught
+ts._patch_kokoro()
+istftnet.SineGen.__call__ = lambda self, f0: None
+try:
+    ts._verify_patches()
+    out.append("no-error")
+except ts.PatchError:
+    out.append("PatchError")
+except Exception as e:
+    out.append(f"wrong:{e.__class__.__name__}")
+print("|".join(out))
+PYEOF
+)
+    check "patches apply and verify on the pinned mlx-audio" \
+        "applied" "$(echo "$_PATCH_PROBE" | cut -d'|' -f1)"
+    check "a moved mlx-audio internal raises PatchError" \
+        "PatchError" "$(echo "$_PATCH_PROBE" | cut -d'|' -f2)"
+    check "a foreign override after patching raises PatchError" \
+        "PatchError" "$(echo "$_PATCH_PROBE" | cut -d'|' -f3)"
+else
+    printf "  SKIP  patch strictness functional checks (mlx_audio unavailable)\n"
+fi
+
 
 # ── 34. Generation cancellation on client disconnect ─────────────
 
@@ -2242,8 +2430,8 @@ check "daemon request runs in background (& + wait)" \
     "yes" "$(awk '/^run_local_tts\(\)/,/^}/' "$SPEAK_SH" | grep -q '_DAEMON_PID=\$!' && echo "yes" || echo "no")"
 
 # Direct fallback runs in background + wait
-check "direct fallback runs in background (& + wait)" \
-    "yes" "$(awk '/^run_local_tts\(\)/,/^}/' "$SPEAK_SH" | grep -q 'join_audio.*) &' && echo "yes" || echo "no")"
+check "one-shot fallback runs in background (& + wait)" \
+    "yes" "$(awk '/^run_local_tts\(\)/,/^}/' "$SPEAK_SH" | grep -q -- '--out "\$TMP_FILE" >> "\$LOG_FILE" 2>&1 &' && echo "yes" || echo "no")"
 
 # Log directory is created if missing
 check "log dir created with mkdir -p" \
@@ -2553,9 +2741,10 @@ section "Local TTS failure modes"
 check "daemon client socket timeout" \
     "yes" "$(grep -q 'conn.settimeout' "$TTS_SERVER" && echo "yes" || echo "no")"
 
-# run_local_tts: fallback to direct invocation when daemon unavailable
-check "run_local_tts: fallback to direct mlx invocation" \
-    "yes" "$(awk '/^run_local_tts/,/^}/' "$SPEAK_SH" | grep -q 'mlx_audio.tts.generate' && echo "yes" || echo "no")"
+# run_local_tts: fallback to one-shot invocation when daemon unavailable.
+# Must be tts_server.py --oneshot (patched Kokoro), not raw mlx-audio.
+check "run_local_tts: fallback to patched one-shot invocation" \
+    "yes" "$(awk '/^run_local_tts/,/^}/' "$SPEAK_SH" | grep -q 'tts_server.py" --oneshot' && echo "yes" || echo "no")"
 
 
 # ── 51. Functional: toggle kills entire process tree ──────────────
@@ -3535,14 +3724,21 @@ echo "estimated duration: 2.000000 sec"
 STUB
 cat > "$_STUBS/python3" << 'PYSTUB'
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "$@"; do
-    # Fake TTS: create minimal WAV file
-    if [ "$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "quoth.wav"
+    [ "$arg" = "--oneshot" ] && _oneshot=true
+    [ "$_prev" = "--out" ] && _out="$arg"
+    _prev="$arg"
+done
+if $_oneshot; then
+        printf "RIFF" > "${_out:-quoth.wav}"
         exit 0
     fi
-    # Daemon: exit non-zero so speak.sh falls back to direct invocation
-    case "$arg" in *tts_server.py) exit 1 ;; esac
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "$@"; do
+    case "$arg" in *tts_server.py) exit 1;; esac
 done
 # Pass through to real python3 for split_sentences, normalize_text etc.
 /usr/bin/python3 "$@"
@@ -3772,11 +3968,20 @@ STUB
 # python3: handle mlx_audio (local TTS succeeds), block daemon, pass through json
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "quoth.wav"
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
@@ -3810,11 +4015,20 @@ printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
 printf '#!/bin/bash\necho "estimated duration: 2.000000 sec"\n' > "$_STUBS/afinfo"
 cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
+# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
+# THAT, not `python -m mlx_audio.tts.generate`.
+_oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
-    if [ "\$arg" = "mlx_audio.tts.generate" ]; then
-        printf "RIFF" > "quoth.wav"
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
+done
+if \$_oneshot; then
+        printf "RIFF" > "\${_out:-quoth.wav}"
         exit 0
     fi
+# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 exit 1
@@ -6724,7 +6938,9 @@ section "voice mixer"
 check "mixer: daemon has weighted-blend patch" "yes" \
     "$(grep -q '_patch_voice_blend' "$SCRIPT_DIR/tts_server.py" && echo yes || echo no)"
 check "mixer: blend patch applied at model load" "yes" \
-    "$(grep -A8 'def load_tts_model' "$SCRIPT_DIR/tts_server.py" | grep -q '_patch_voice_blend()' && echo yes || echo no)"
+    "$(grep -A8 'def load_tts_model' "$SCRIPT_DIR/tts_server.py" | grep -q 'apply_patches()' && echo yes || echo no)"
+check "mixer: apply_patches includes the blend patch" "yes" \
+    "$(grep -A12 'def apply_patches' "$SCRIPT_DIR/tts_server.py" | grep -q '_patch_voice_blend()' && echo yes || echo no)"
 check "mixer: Swift has the Voice Mixer panel" "yes" \
     "$(grep -q 'class VoiceMixerController' "$SETTINGS_SWIFT" && echo yes || echo no)"
 check "mixer: menu opens the mixer" "yes" \

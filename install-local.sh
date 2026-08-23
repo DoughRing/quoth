@@ -13,6 +13,16 @@ set -eo pipefail
 
 VENV_DIR="${VENV_DIR:-$HOME/.local/share/quoth/venv}"
 
+# ── Pinned mlx-audio version ─────────────────────────────────────
+# tts_server.py monkeypatches mlx-audio INTERNALS: the iSTFTNet SineGen
+# length-mismatch crash fix (without it Kokoro dies partway through some text
+# and speak.sh drops the rest of the sentences in silence) and weighted voice
+# blending for the Voice Mixer.  Both target private classes upstream is free
+# to refactor, so this is PINNED -- an unpinned `pip install mlx-audio` would
+# let a future release no-op them.  Keep in sync with REQUIRED_MLX_AUDIO in
+# tts_server.py; tests/test.sh asserts the two match.
+MLX_AUDIO_VERSION="0.4.4"
+
 # ── Apple Silicon check ──────────────────────────────────────────
 if [ "$(uname -m)" != "arm64" ]; then
     echo "Local TTS requires Apple Silicon (M1 or later)." >&2
@@ -129,6 +139,18 @@ if [ -d "$VENV_DIR" ] && "$VENV_DIR/bin/python3" -c "import mlx_audio" 2>/dev/nu
         "$VENV_DIR/bin/pip" uninstall -y phonemizer 2>&1
         "$VENV_DIR/bin/pip" install phonemizer-fork 2>&1
     fi
+    # Ensure the pinned mlx-audio is installed.  An existing venv predating
+    # the pin (or upgraded by hand) can hold a version whose internals the
+    # tts_server.py patches no longer match.
+    _have_mlx=$("$VENV_DIR/bin/python3" -c \
+        "from importlib.metadata import version; print(version('mlx-audio'))" \
+        2>/dev/null || echo "unknown")
+    if [ "$_have_mlx" != "$MLX_AUDIO_VERSION" ]; then
+        echo "Repinning mlx-audio $_have_mlx → $MLX_AUDIO_VERSION…"
+        if ! "$VENV_DIR/bin/pip" install "mlx-audio==$MLX_AUDIO_VERSION" 2>&1; then
+            echo "ERROR: failed to install mlx-audio==$MLX_AUDIO_VERSION (have $_have_mlx). Local TTS may refuse to start." >&2
+        fi
+    fi
 else
     echo "Creating Python venv at $VENV_DIR…"
     rm -rf "$VENV_DIR"
@@ -137,7 +159,8 @@ else
     echo "Installing mlx-audio and dependencies…"
     set +e
     "$VENV_DIR/bin/pip" install --upgrade pip 2>&1
-    "$VENV_DIR/bin/pip" install mlx-audio soundfile sounddevice scipy loguru \
+    "$VENV_DIR/bin/pip" install "mlx-audio==$MLX_AUDIO_VERSION" \
+        soundfile sounddevice scipy loguru \
         "misaki==0.8.4" num2words spacy phonemizer-fork espeakng_loader pysbd ftfy pylatexenc 2>&1
     pip_exit=$?
     set -e

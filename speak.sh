@@ -361,6 +361,10 @@ for p in parts:
 LOG_FILE="$HOME/.local/share/quoth/tts.log"
 mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null
 TTS_SOCK="${TTS_SOCK:-$HOME/.local/share/quoth/tts.sock}"
+# Written by tts_server.py when it refuses to start (e.g. its Kokoro patches
+# no longer apply to the installed mlx-audio).  Lets the failure dialog name
+# the real cause instead of guessing.
+TTS_FATAL_FILE="${TTS_FATAL_FILE:-$HOME/.local/share/quoth/tts_fatal}"
 
 # Start the TTS daemon if not already running.
 # The daemon uses flock internally — if another daemon is already running,
@@ -487,22 +491,22 @@ run_local_tts() {
         return 0
     fi
 
-    # Fallback: direct invocation (cold start, slow but reliable)
-    echo "daemon unavailable, falling back to direct invocation" >> "$LOG_FILE" 2>/dev/null
+    # Fallback: one-shot invocation (cold start, slow but reliable).
+    # Goes through tts_server.py --oneshot, NOT `python -m
+    # mlx_audio.tts.generate`, so this path gets the same patched Kokoro as
+    # the daemon: the SineGen crash fix and Voice Mixer blend support.  Raw
+    # mlx-audio would run unpatched and could drop sentences in silence.
+    echo "daemon unavailable, falling back to one-shot invocation" >> "$LOG_FILE" 2>/dev/null
     TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp/}quoth_tts_XXXXXXXXXX")
-    (cd "$TMP_DIR" && "$PY" -m mlx_audio.tts.generate \
-        --model mlx-community/Kokoro-82M-bf16 \
-        --text "$TEXT" \
+    TMP_FILE="$TMP_DIR/quoth.wav"
+    printf '%s' "$TEXT" | "$PY" "$SCRIPT_DIR/tts_server.py" --oneshot \
         --voice "${LOCAL_VOICE:-bf_lily}" \
         --speed "$LOCAL_SPEED" \
         --lang_code "${LOCAL_VOICE:0:1}" \
-        --file_prefix quoth \
-        --audio_format wav \
-        --join_audio 2>> "$LOG_FILE") &
+        --out "$TMP_FILE" >> "$LOG_FILE" 2>&1 &
     _DAEMON_PID=$!
     wait "$_DAEMON_PID" 2>/dev/null
     _DAEMON_PID=""
-    TMP_FILE="$TMP_DIR/quoth.wav"
     [ -s "$TMP_FILE" ]
 }
 
@@ -653,7 +657,17 @@ if [ "$TTS_BACKEND" = "local" ]; then
         _ok=$?
         _trace "gen_done"
         if $_FIRST && [ $_ok -ne 0 ]; then
-            osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
+            # tts_server.py leaves a reason behind when it refuses to start;
+            # show it rather than a generic "re-run the installer".
+            _fatal=""
+            if [ -s "$TTS_FATAL_FILE" ]; then
+                _fatal=$(tr '"\\' "'/" < "$TTS_FATAL_FILE" | head -c 500)
+            fi
+            if [ -n "$_fatal" ]; then
+                osascript -e "display dialog \"Local TTS could not start.\n\n${_fatal}\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
+            else
+                osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
+            fi
             exit 1
         fi
         if [ $_ok -eq 0 ]; then
