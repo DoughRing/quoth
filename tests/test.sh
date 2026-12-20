@@ -96,124 +96,128 @@ section() {
     fi
     printf "\n── %s\n" "$1"
 }
-
 # ── 1. Config variable priority ──────────────────────────────────
 
 section "Config variable priority"
 
 # Inline the sourcing logic from speak.sh so we can test it in isolation.
-resolve_voice() {
-    local conf="$1" env_var="${2:-}"
+resolve_config() {
+    local conf="$1" env_voice="${2:-}" env_speed="${3:-}" env_pause="${4:-}"
     (
-        unset VOICE_ID ELEVENLABS_VOICE_ID
-        [ -n "$env_var" ] && export ELEVENLABS_VOICE_ID="$env_var"
+        unset LOCAL_VOICE LOCAL_SPEED SENTENCE_PAUSE
+        [ -n "$env_voice" ] && export LOCAL_VOICE="$env_voice"
+        [ -n "$env_speed" ] && export LOCAL_SPEED="$env_speed"
+        [ -n "$env_pause" ] && export SENTENCE_PAUSE="$env_pause"
+        _ENV_LOCAL_VOICE="${LOCAL_VOICE:-}"
+        _ENV_LOCAL_SPEED="${LOCAL_SPEED:-}"
+        _ENV_SENTENCE_PAUSE="${SENTENCE_PAUSE:-}"
         _CONFIG="$conf"
         [ -f "$_CONFIG" ] && source "$_CONFIG"
-        VOICE_ID="${ELEVENLABS_VOICE_ID:-${VOICE_ID:-pFZP5JQG7iQjIQuC4Bku}}"
-        echo "$VOICE_ID"
+        LOCAL_VOICE="${_ENV_LOCAL_VOICE:-${LOCAL_VOICE:-bf_lily}}"
+        LOCAL_SPEED="${_ENV_LOCAL_SPEED:-${LOCAL_SPEED:-1.0}}"
+        SENTENCE_PAUSE="${_ENV_SENTENCE_PAUSE:-${SENTENCE_PAUSE:-400}}"
+        echo "${LOCAL_VOICE}|${LOCAL_SPEED}|${SENTENCE_PAUSE}"
     )
 }
 
 TMPCONF=$(mktemp)
-printf 'VOICE_ID="conf-voice"\n' > "$TMPCONF"
+printf 'LOCAL_VOICE="am_adam"\nLOCAL_SPEED="1.25"\nSENTENCE_PAUSE="250"\n' > "$TMPCONF"
 
-check "no config, no env → hardcoded default" \
-    "pFZP5JQG7iQjIQuC4Bku" "$(resolve_voice /nonexistent)"
+check "no config → LOCAL_VOICE defaults to bf_lily" \
+    "bf_lily" "$(resolve_config /nonexistent | cut -d'|' -f1)"
+check "no config → LOCAL_SPEED defaults to 1.0" \
+    "1.0" "$(resolve_config /nonexistent | cut -d'|' -f2)"
+check "no config → SENTENCE_PAUSE defaults to 400" \
+    "400" "$(resolve_config /nonexistent | cut -d'|' -f3)"
 
-check "config file set → overrides hardcoded default" \
-    "conf-voice" "$(resolve_voice "$TMPCONF")"
+check "config sets LOCAL_VOICE" \
+    "am_adam" "$(resolve_config "$TMPCONF" | cut -d'|' -f1)"
+check "config sets LOCAL_SPEED" \
+    "1.25" "$(resolve_config "$TMPCONF" | cut -d'|' -f2)"
+check "config sets SENTENCE_PAUSE" \
+    "250" "$(resolve_config "$TMPCONF" | cut -d'|' -f3)"
 
-check "env var set → overrides config file" \
-    "env-voice" "$(resolve_voice "$TMPCONF" "env-voice")"
+check "env overrides config LOCAL_VOICE" \
+    "af_sky" "$(resolve_config "$TMPCONF" "af_sky" | cut -d'|' -f1)"
+check "env overrides config LOCAL_SPEED" \
+    "1.50" "$(resolve_config "$TMPCONF" "" "1.50" | cut -d'|' -f2)"
+check "env overrides config SENTENCE_PAUSE" \
+    "100" "$(resolve_config "$TMPCONF" "" "" "100" | cut -d'|' -f3)"
 
-check "env var set → overrides hardcoded default (no config)" \
-    "env-voice" "$(resolve_voice /nonexistent "env-voice")"
-
-# Model
+# Legacy cloud + TTS LLM keys are ignored (both removed)
 TMPCONF2=$(mktemp)
-printf 'MODEL_ID="eleven_multilingual_v2"\n' > "$TMPCONF2"
-MODEL=$(
-    unset MODEL_ID ELEVENLABS_MODEL_ID
-    source "$TMPCONF2"
-    echo "${ELEVENLABS_MODEL_ID:-${MODEL_ID:-eleven_flash_v2_5}}"
-)
-check "config model → overrides hardcoded default" "eleven_multilingual_v2" "$MODEL"
+printf 'TTS_BACKEND="elevenlabs"\nVOICE_ID="legacy"\nMODEL_ID="legacy"\nSPEED="9.9"\nSTABILITY="0.1"\nLLM_CLEANUP="on"\nLLM_BACKEND="ollama"\nLLM_MODEL="legacy"\nOLLAMA_HOST="http://legacy"\n' > "$TMPCONF2"
+check "legacy cloud + LLM keys ignored → local defaults" \
+    "bf_lily|1.0|400" "$(resolve_config "$TMPCONF2")"
 
-# Speed / stability / similarity / style / speaker boost
-TMPCONF3=$(mktemp)
-printf 'SPEED="1.50"\nSTABILITY="0.80"\nSIMILARITY_BOOST="0.30"\nSTYLE="0.60"\nUSE_SPEAKER_BOOST="false"\n' > "$TMPCONF3"
-VALS=$(
-    unset SPEED STABILITY SIMILARITY_BOOST STYLE USE_SPEAKER_BOOST
-    source "$TMPCONF3"
-    echo "${SPEED:-1.0}|${STABILITY:-0.5}|${SIMILARITY_BOOST:-0.75}|${STYLE:-0.0}|${USE_SPEAKER_BOOST:-true}"
-)
-check "config speed used"            "1.50"  "${VALS%%|*}"
-check "config stability used"        "0.80"  "$(echo "$VALS" | cut -d'|' -f2)"
-check "config similarity_boost used" "0.30"  "$(echo "$VALS" | cut -d'|' -f3)"
-check "config style used"            "0.60"  "$(echo "$VALS" | cut -d'|' -f4)"
-check "config use_speaker_boost used" "false" "$(echo "$VALS" | cut -d'|' -f5)"
-
-# Defaults when not set in config
-TMPCONF4=$(mktemp)
-printf 'VOICE_ID="test"\n' > "$TMPCONF4"
-DEFAULTS=$(
-    unset STYLE USE_SPEAKER_BOOST
-    source "$TMPCONF4"
-    echo "${STYLE:-0.0}|${USE_SPEAKER_BOOST:-true}"
-)
-check "style defaults to 0.0"           "0.0"  "$(echo "$DEFAULTS" | cut -d'|' -f1)"
-check "use_speaker_boost defaults to true" "true" "$(echo "$DEFAULTS" | cut -d'|' -f2)"
-
-rm -f "$TMPCONF" "$TMPCONF2" "$TMPCONF3" "$TMPCONF4"
+rm -f "$TMPCONF" "$TMPCONF2"
 
 # ── 2. Config file parsing edge cases ────────────────────────────
 
 section "Config file parsing"
 
 TMPCONF=$(mktemp)
-printf '# comment\n\nVOICE_ID="real-voice"\n# another comment\n' > "$TMPCONF"
+printf '# comment\n\nLOCAL_VOICE="real-voice"\n# another comment\n' > "$TMPCONF"
 check "comment lines and blank lines ignored" \
-    "real-voice" "$(resolve_voice "$TMPCONF")"
+    "real-voice" "$(resolve_config "$TMPCONF" | cut -d'|' -f1)"
 
 TMPCONF2=$(mktemp)
-printf "VOICE_ID='single-quoted'\n" > "$TMPCONF2"
+printf "LOCAL_VOICE='single-quoted'\n" > "$TMPCONF2"
 check "single-quoted values parsed (bash)" \
-    "single-quoted" "$(resolve_voice "$TMPCONF2")"
+    "single-quoted" "$(resolve_config "$TMPCONF2" | cut -d'|' -f1)"
 rm -f "$TMPCONF" "$TMPCONF2"
-
 # ── 2b. Config numeric validation ────────────────────────────────
 
 section "Config numeric validation"
 
-# Structural: speak.sh validates numeric config values
-check "speak.sh validates SPEED is numeric" \
-    "yes" "$(grep -q '_validate_num.*SPEED' "$SPEAK_SH" && echo "yes" || echo "no")"
+# Structural: speak.sh validates the local numeric config values
+check "speak.sh validates LOCAL_SPEED is numeric" \
+    "yes" "$(grep -q '_validate_num.*LOCAL_SPEED' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh validates STABILITY is numeric" \
-    "yes" "$(grep -q '_validate_num.*STABILITY' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh validates SENTENCE_PAUSE is numeric" \
+    "yes" "$(grep -q '_validate_num.*SENTENCE_PAUSE' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh validates USE_SPEAKER_BOOST is true/false" \
-    "yes" "$(grep -q 'USE_SPEAKER_BOOST.*true.*false\|case.*USE_SPEAKER_BOOST' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh does not validate legacy SPEED/STABILITY" \
+    "no" "$(grep -q '_validate_num SPEED\|_validate_num STABILITY\|_validate_num.*USE_SPEAKER_BOOST' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Functional: invalid SPEED falls back to default
+check "speak.sh has no _ENV_SPEED legacy env capture" \
+    "no" "$(grep -q '_ENV_SPEED=' "$SPEAK_SH" && echo "yes" || echo "no")"
+
+# Functional: invalid LOCAL_SPEED falls back to default
 _TMPCONF=$(mktemp)
-printf 'SPEED="fast"\n' > "$_TMPCONF"
+printf 'LOCAL_SPEED="fast"\n' > "$_TMPCONF"
 _result=$(
-    _ENV_SPEED=""
+    _ENV_LOCAL_SPEED=""
     source "$_TMPCONF"
-    SPEED="${_ENV_SPEED:-${SPEED:-1.0}}"
-    # Simulate validation
-    if [[ "$SPEED" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$SPEED"; else echo "1.0"; fi
+    LOCAL_SPEED="${_ENV_LOCAL_SPEED:-${LOCAL_SPEED:-1.0}}"
+    if [[ "$LOCAL_SPEED" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$LOCAL_SPEED"; else echo "1.0"; fi
 )
-check "invalid SPEED falls back to 1.0" "1.0" "$_result"
+check "invalid LOCAL_SPEED falls back to 1.0" "1.0" "$_result"
 
-# Functional: valid SPEED passes through
+# Functional: valid LOCAL_SPEED passes through
 _result=$(
-    SPEED="1.25"
-    if [[ "$SPEED" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$SPEED"; else echo "1.0"; fi
+    LOCAL_SPEED="1.25"
+    if [[ "$LOCAL_SPEED" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$LOCAL_SPEED"; else echo "1.0"; fi
 )
-check "valid SPEED passes through" "1.25" "$_result"
+check "valid LOCAL_SPEED passes through" "1.25" "$_result"
+
+# Functional: invalid SENTENCE_PAUSE falls back to 400
+printf 'SENTENCE_PAUSE="soon"\n' > "$_TMPCONF"
+_result=$(
+    _ENV_SENTENCE_PAUSE=""
+    source "$_TMPCONF"
+    SENTENCE_PAUSE="${_ENV_SENTENCE_PAUSE:-${SENTENCE_PAUSE:-400}}"
+    if [[ "$SENTENCE_PAUSE" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$SENTENCE_PAUSE"; else echo "400"; fi
+)
+check "invalid SENTENCE_PAUSE falls back to 400" "400" "$_result"
+
+_result=$(
+    SENTENCE_PAUSE="250"
+    if [[ "$SENTENCE_PAUSE" =~ ^[0-9]*\.?[0-9]+$ ]]; then echo "$SENTENCE_PAUSE"; else echo "400"; fi
+)
+check "valid SENTENCE_PAUSE passes through" "250" "$_result"
 rm -f "$_TMPCONF"
+
 
 # ── 3. Empty / whitespace text detection ─────────────────────────
 
@@ -312,24 +316,72 @@ check "live PID → stops playback" \
     )"
 
 rm -rf "$TMPDIR_T"
+# ── 6. Local TTS preflight (missing install → dialog + exit 1) ──
 
-# ── 6. No key + no local → failure ───────────────────────────────
+section "Local TTS preflight"
 
-section "No key + no local → failure"
-
-# Auto with no API key degrades to local. If local TTS also fails → exit 1.
 _STUBS=$(mktemp -d)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"   # no Keychain entry
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"  # suppress dialogs
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/curl"       # must never be reached
-# python3 stub: fail all calls (no local TTS available)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/python3"
-chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/curl" "$_STUBS/python3"
+_LOG="$_STUBS/osascript.log"
+printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
+printf '#!/bin/bash\nexit 0\n' > "$_STUBS/python3"
+printf '#!/bin/bash\nexit 0\n' > "$_STUBS/pbpaste"
+cat > "$_STUBS/osascript" << STUB
+#!/bin/bash
+case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
+echo "\$*" >> "$_LOG"
+echo "OK"
+STUB
+chmod +x "$_STUBS"/*
 
-check_exit "auto + no API key + no local TTS → exits 1" 1 \
-    bash -c 'echo "hello world" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" ELEVENLABS_API_KEY="" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+# Missing venv python → dialog + exit 1 (preflight happens after text read/mute)
+check_exit "missing venv python → exits 1" 1 \
+    bash -c 'echo "hello world" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/missing-python" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+check "missing venv python → Local TTS is not installed dialog" \
+    "yes" "$(grep -q 'Local TTS is not installed' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
+check "missing venv python → dialog points to Install Local TTS" \
+    "yes" "$(grep -q 'Install Local TTS' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
 
-rm -rf "$_STUBS"
+# Blank text exits 0 before preflight (no dialog)
+> "$_LOG"
+check_exit "blank text → exits 0 before preflight" 0 \
+    bash -c 'printf "   " | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/missing-python" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+check "blank text → no preflight dialog" \
+    "no" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
+
+# Mute check runs before local-TTS preflight
+> "$_LOG"
+cat > "$_STUBS/osascript" << STUB
+#!/bin/bash
+case "\$*" in *"volume settings"*) echo "true"; exit 0;; esac
+case "\$*" in *"Your Mac is muted"*) echo "\$*" >> "$_LOG"; echo "Cancel"; exit 1;; esac
+echo "\$*" >> "$_LOG"
+echo "OK"
+STUB
+chmod +x "$_STUBS/osascript"
+check_exit "muted + missing TTS → mute dialog first, Cancel exits 0" 0 \
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/missing-python" QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+check "mute check runs before local-TTS preflight" \
+    "yes" "$(grep -q 'Your Mac is muted' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
+
+# Missing tts_server.py next to speak.sh → dialog + exit 1
+_TMPDIR_S=$(mktemp -d)
+cp "$SPEAK_SH" "$_TMPDIR_S/speak.sh"
+chmod +x "$_TMPDIR_S/speak.sh"
+> "$_LOG"
+cat > "$_STUBS/osascript" << STUB
+#!/bin/bash
+case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
+echo "\$*" >> "$_LOG"
+echo "OK"
+STUB
+chmod +x "$_STUBS/osascript"
+check_exit "missing tts_server.py → exits 1" 1 \
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$_TMPDIR_S/speak.sh"'"'
+check "missing tts_server.py → Local TTS is not installed dialog" \
+    "yes" "$(grep -q 'Local TTS is not installed' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
+
+rm -rf "$_STUBS" "$_TMPDIR_S"
+
 
 # ── 7. speak.sh shellcheck / syntax ──────────────────────────────
 
@@ -342,29 +394,66 @@ if command -v shellcheck &>/dev/null; then
 else
     printf "  SKIP  shellcheck not installed\n"
 fi
-
 # ── 8. install.command syntax + structure ─────────────────────────
 
 section "install.command syntax + structure"
 
 check "bash syntax valid" "0" "$(bash -n "$SCRIPT_DIR/install.command" 2>/dev/null; echo $?)"
 
-# Bug A: Config write must be unconditional (not nested inside settings app block).
-# The case statement assigning _CFG_BACKEND must be at column 0 (top-level code).
+# Config write must be top-level, not nested inside the settings app block.
 check "config write is not nested inside settings if block" \
-    "yes" "$(grep -m1 '^case.*BACKEND_CHOICE' "$SCRIPT_DIR/install.command" >/dev/null && echo "yes" || echo "no")"
+    "yes" "$(grep -m1 '^_EXISTING_CONFIG=' "$SCRIPT_DIR/install.command" >/dev/null && echo "yes" || echo "no")"
 
-# Bug B: Done dialog must condition the "model downloaded" message on mlx_ok.
-# Check that mlx_ok appears within 3 lines before the "Kokoro voice model" line.
-check "done dialog conditions model message on mlx_ok" \
-    "yes" "$(grep -B3 'Kokoro voice' "$SCRIPT_DIR/install.command" | grep -q 'mlx_ok' && echo "yes" || echo "no")"
+# Done dialog must condition the local TTS message on mlx_ok.
+check "done dialog conditions local TTS message on mlx_ok" \
+    "yes" "$(grep -B3 'Local TTS is ready\|Kokoro voice' "$SCRIPT_DIR/install.command" | grep -q 'mlx_ok' && echo "yes" || echo "no")"
 
+check "requires Apple Silicon (arm64)" \
+    "yes" "$(grep -q 'uname -m.*arm64' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "arm64 failure shows dialog and exits 1" \
+    "yes" "$(awk '/IS_ARM64/,/^fi/' "$SCRIPT_DIR/install.command" | grep -q 'display dialog' && awk '/IS_ARM64/,/^fi/' "$SCRIPT_DIR/install.command" | grep -q 'exit 1' && echo "yes" || echo "no")"
+
+check "arm64 dialog says local TTS only / no cloud fallback" \
+    "yes" "$(grep -q 'Apple Silicon Mac' "$SCRIPT_DIR/install.command" && grep -q 'no cloud fallback' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "no backend choice dialog / mapping" \
+    "no" "$(grep -q '_CFG_BACKEND\|ElevenLabs Only\|ElevenLabs will be used' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "no API key prompt/validation/Keychain storage" \
+    "no" "$(grep -q 'validate_api_key\|prompt_api_key\|ELEVENLABS_API_KEY\|v1/user/subscription\|add-generic-password' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "installs local TTS unconditionally" \
+    "yes" "$(grep -q 'bash "\$SCRIPT_DIR/install-local.sh"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "copies stt_server.py" \
+    "yes" "$(grep -q 'cp -f.*stt_server.py' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "copies stt_clean.py" \
+    "yes" "$(grep -q 'cp -f.*stt_clean.py' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "Info.plist has NSMicrophoneUsageDescription" \
+    "yes" "$(grep -q 'NSMicrophoneUsageDescription' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "Info.plist mic description mentions dictation" \
+    "yes" "$(grep -A1 'NSMicrophoneUsageDescription' "$SCRIPT_DIR/install.command" | grep -q 'transcribe dictation' && echo "yes" || echo "no")"
 # ── 9. uninstall.command syntax ──────────────────────────────
 
 section "uninstall.command syntax"
 
 check "bash syntax valid" "0" "$(bash -n "$SCRIPT_DIR/uninstall.command" 2>/dev/null; echo $?)"
 
+check "uninstall.command: no Keychain API key removal" \
+    "no" "$(grep -qi 'Keychain\|generic-password\|ELEVENLABS_API_KEY\|api key' "$SCRIPT_DIR/uninstall.command" && echo "yes" || echo "no")"
+
+for _f in speak.sh tts_server.py stt_server.py stt_clean.py normalize.py install-local.sh uninstall.command quoth-audio; do
+    check "uninstall.command removes $_f" \
+        "yes" "$(grep -q "rm -f.*$_f" "$SCRIPT_DIR/uninstall.command" && echo "yes" || echo "no")"
+done
+check "uninstall.command: does not remove llm_clean.py" \
+    "no" "$(grep -q 'llm_clean\.py' "$SCRIPT_DIR/uninstall.command" && echo "yes" || echo "no")"
+check "uninstall.command: does not remove llm_server.py" \
+    "no" "$(grep -q 'llm_server\.py' "$SCRIPT_DIR/uninstall.command" && echo "yes" || echo "no")"
 # ── 10. Swift source structure ────────────────────────────────────
 
 section "Quoth.swift structure"
@@ -392,19 +481,23 @@ check "Swift: speakGeneration property exists" \
 check "Swift: speakLock property exists" \
     "yes" "$(grep -q 'speakLock' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# API key management methods
-check "Swift: readAPIKey method exists" \
-    "yes" "$(grep -q 'func readAPIKey' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-check "Swift: saveAPIKey method exists" \
-    "yes" "$(grep -q 'func saveAPIKey' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-check "Swift: manageAPIKey method exists" \
-    "yes" "$(grep -q 'func manageAPIKey' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+# ElevenLabs / cloud symbols are gone
+for _sym in ELEVENLABS ElevenLabs elevenlabs readAPIKey saveAPIKey manageAPIKey \
+            fetchCredits cachedCredits validateAPIKey showAPIKeyDialog \
+            ttsBackend TTS_BACKEND TTS_BACKENDS_INSTALLED VOICE_ID MODEL_ID \
+            STABILITY SIMILARITY_BOOST USE_SPEAKER_BOOST CustomVoice \
+            custom_voices.json pickBackend buildBackendItems showEl showLocal \
+            pickSpeed pickVoice; do
+    if grep -q "$_sym" "$SETTINGS_SWIFT"; then _found="yes"; else _found="no"; fi
+    check "Swift: no $_sym symbol" "no" "$_found"
+done
 
-# Respeak wired into settings actions (scheduleRespeak called after config.save in actions)
-check "Swift: pickSpeed calls scheduleRespeak" \
-    "yes" "$(awk '/func pickSpeed/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'scheduleRespeak' && echo "yes" || echo "no")"
-check "Swift: pickVoice calls scheduleRespeak" \
-    "yes" "$(awk '/func pickVoice/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'scheduleRespeak' && echo "yes" || echo "no")"
+# Respeak wired into local settings actions (scheduleRespeak called after config.save)
+check "Swift: pickLocalSpeed calls scheduleRespeak" \
+    "yes" "$(awk '/func pickLocalSpeed/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'scheduleRespeak' && echo "yes" || echo "no")"
+check "Swift: editSentencePause calls scheduleRespeak" \
+    "yes" "$(awk '/func editSentencePause/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'scheduleRespeak' && echo "yes" || echo "no")"
+
 
 # ── 11. Swift compile (slow ~15s) ────────────────────────────────
 
@@ -426,44 +519,42 @@ else
         check "compiles without errors" "yes" "no"
     fi
 fi
+# ── 12. speak.sh local-only config wiring ────────────────────────
 
-# ── 11. TTS_BACKEND / LOCAL_VOICE config priority ─────────────────
+section "speak.sh local-only config wiring"
 
-section "TTS_BACKEND / LOCAL_VOICE config priority"
+for _v in LOCAL_VOICE LOCAL_SPEED SENTENCE_PAUSE; do
+    check "speak.sh: saves _ENV_$_v before config sourcing" \
+        "yes" "$(grep -q "_ENV_$_v=" "$SPEAK_SH" && echo "yes" || echo "no")"
+done
 
-resolve_backend_config() {
-    local conf="$1" env_backend="${2:-}" env_voice="${3:-}"
-    (
-        unset TTS_BACKEND LOCAL_VOICE
-        [ -n "$env_backend" ] && export TTS_BACKEND="$env_backend"
-        [ -n "$env_voice" ] && export LOCAL_VOICE="$env_voice"
-        _ENV_TTS_BACKEND="${TTS_BACKEND:-}"
-        _ENV_LOCAL_VOICE="${LOCAL_VOICE:-}"
-        _CONFIG="$conf"
-        [ -f "$_CONFIG" ] && source "$_CONFIG"
-        TTS_BACKEND="${_ENV_TTS_BACKEND:-${TTS_BACKEND:-auto}}"
-        LOCAL_VOICE="${_ENV_LOCAL_VOICE:-${LOCAL_VOICE:-bf_lily}}"
-        echo "${TTS_BACKEND}|${LOCAL_VOICE}"
-    )
-}
+check "speak.sh: LOCAL_VOICE env overrides config" \
+    "yes" "$(grep -q '_ENV_LOCAL_VOICE:-' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: LOCAL_SPEED env overrides config" \
+    "yes" "$(grep -q '_ENV_LOCAL_SPEED:-' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: SENTENCE_PAUSE env overrides config" \
+    "yes" "$(grep -q '_ENV_SENTENCE_PAUSE:-' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-TMPCONF=$(mktemp)
-printf 'TTS_BACKEND="local"\nLOCAL_VOICE="am_adam"\n' > "$TMPCONF"
+check "speak.sh: no TTS_BACKEND" \
+    "no" "$(grep -q 'TTS_BACKEND' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no ELEVENLABS / ElevenLabs" \
+    "no" "$(grep -qi 'elevenlabs' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no run_elevenlabs_tts" \
+    "no" "$(grep -q 'run_elevenlabs_tts' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no legacy VOICE_ID/MODEL_ID/STABILITY/SIMILARITY_BOOST/STYLE/USE_SPEAKER_BOOST" \
+    "no" "$(grep -qE '\b(VOICE_ID|MODEL_ID|STABILITY|SIMILARITY_BOOST|USE_SPEAKER_BOOST|STYLE)\b' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no curl / cloud API calls" \
+    "no" "$(grep -q '\bcurl\b' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "no config → backend defaults to auto" \
-    "auto" "$(resolve_backend_config /nonexistent | cut -d'|' -f1)"
-check "no config → local voice defaults to bf_lily" \
-    "bf_lily" "$(resolve_backend_config /nonexistent | cut -d'|' -f2)"
-check "config sets backend=local" \
-    "local" "$(resolve_backend_config "$TMPCONF" | cut -d'|' -f1)"
-check "config sets local voice=am_adam" \
-    "am_adam" "$(resolve_backend_config "$TMPCONF" | cut -d'|' -f2)"
-check "env var overrides config backend" \
-    "auto" "$(resolve_backend_config "$TMPCONF" "auto" | cut -d'|' -f1)"
-check "env var overrides config local voice" \
-    "af_sky" "$(resolve_backend_config "$TMPCONF" "" "af_sky" | cut -d'|' -f2)"
+# TTS AI cleanup removed from speak.sh
+for _sym in LLM_CLEANUP LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL \
+            LLM_SOCK LLM_LOG llm_clean_text llm_daemon_request start_llm_daemon \
+            llm_clean.py llm_server.py _ENV_LLM; do
+    if grep -q "$_sym" "$SPEAK_SH"; then _found="yes"; else _found="no"; fi
+    check "speak.sh: no $_sym (TTS AI cleanup removed)" "no" "$_found"
+done
 
-rm -f "$TMPCONF"
+
 
 # ── 12. PID file uses quoth_tts prefix ─────────────────────────
 
@@ -475,68 +566,27 @@ check "speak.sh does not use elevenlabs_tts.pid" \
     "yes" "$(! grep -q 'elevenlabs_tts\.pid' "$SPEAK_SH" && echo "yes" || echo "no")"
 check "speak.sh uses quoth_tts_ temp file prefix" \
     "yes" "$(grep -q 'quoth_tts_' "$SPEAK_SH" && echo "yes" || echo "no")"
+# ── 13. Local-only pipeline (no cloud calls, cloud env vars ignored) ──
 
-# ── 13. API key guard skipped for local backend ──────────────────
-
-section "API key guard (local backend)"
-
-_STUBS=$(mktemp -d)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"   # no Keychain entry
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"   # suppress dialogs
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"      # no-op playback
-# python3 stub: handle mlx_audio calls by creating fake wav; pass through otherwise
-cat > "$_STUBS/python3" << PYSTUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot; fake that.
-_out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-for arg in "\$@"; do
-    if [ "\$arg" = "--oneshot" ]; then
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-done
-exit 1  # fail everything else (e.g. daemon start) so tests use the fallback
-PYSTUB
-chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/afplay" "$_STUBS/python3"
-
-check_exit "TTS_BACKEND=local with no API key → exits 0 (key not needed)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-
-rm -rf "$_STUBS"
-
-# ── 14. Backend routing ──────────────────────────────────────────
-
-section "Backend routing"
+section "Local-only pipeline (no cloud fallback)"
 
 _STUBS=$(mktemp -d)
 _MARKERS="$_STUBS/markers"
 mkdir -p "$_MARKERS"
+_LOG="$_STUBS/osascript.log"
 
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-
-# curl stub: mark that it was called, return 200 with fake audio
+# curl stub: mark if ever called
 cat > "$_STUBS/curl" << STUB
 #!/bin/bash
 touch "$_MARKERS/curl_called"
-prev=""
-for a in "\$@"; do
-    if [ "\$prev" = "-o" ]; then printf "fakeaudio" > "\$a"; fi
-    prev="\$a"
-done
 printf "200"
 STUB
-
-# python3 stub: track mlx_audio calls, block daemon, pass through json calls
+printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
+printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
+printf '#!/bin/bash\necho "estimated duration: 1.000000 sec"\n' > "$_STUBS/afinfo"
+# python3 stub: fake tts_server.py --oneshot, fail daemon start, pass through otherwise
 cat > "$_STUBS/python3" << STUB
 #!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
 _oneshot=false; _out=""; _prev=""
 for arg in "\$@"; do
     [ "\$arg" = "--oneshot" ] && _oneshot=true
@@ -544,105 +594,42 @@ for arg in "\$@"; do
     _prev="\$arg"
 done
 if \$_oneshot; then
-        touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
+    touch "$_MARKERS/mlx_called"
+    printf "RIFF" > "\${_out:-quoth.wav}"
+    exit 0
+fi
 for arg in "\$@"; do
     case "\$arg" in *tts_server.py) exit 1;; esac
 done
 /usr/bin/python3 "\$@"
 STUB
-
-chmod +x "$_STUBS/security" "$_STUBS/osascript" "$_STUBS/afplay" "$_STUBS/curl" "$_STUBS/python3"
-
-# Test: local backend routes to mlx_audio, not curl
-rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
-check "local backend → curl NOT called" \
-    "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
-check "local backend → mlx_audio called" \
-    "yes" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
-
-# Test: auto backend (with API key) routes to curl, not mlx_audio
-rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
-check "auto backend (key) → curl called" \
-    "yes" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
-check "auto backend (key) → mlx_audio NOT called" \
-    "no" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
-
-rm -rf "$_STUBS"
-
-# ── 15. HTTP 429 quota detection ─────────────────────────────────
-
-section "HTTP 429 quota detection"
-
-_STUBS=$(mktemp -d)
-_LOG="$_STUBS/osascript.log"
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-
-# osascript: log dialog calls, return "Not Now" (user declines local install)
-cat > "$_STUBS/osascript" << STUB
-#!/bin/bash
-case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
-echo "\$*" >> "$_LOG"
-echo "Not Now"
-STUB
-
-# curl: return HTTP 429 with quota_exceeded body
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":{"status":"quota_exceeded"}}' > "$a"
-    prev="$a"
-done
-printf "429"
-CURLSTUB
-
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-# python3: pass through for json encoding in the elevenlabs path
-printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
 chmod +x "$_STUBS"/*
 
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
+# Cloud env vars are ignored; local pipeline runs and curl is never called
+rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
+check_exit "local pipeline exits 0 with cloud env vars set" 0 \
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs ELEVENLABS_API_KEY=fake QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+check "local pipeline → mlx_audio called" \
+    "yes" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
+check "local pipeline → curl NOT called" \
+    "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 
-# The 429 handler should show a special dialog offering to install local TTS,
-# not just the generic error dialog (which also happens to contain "quota" from
-# the response body).  Check for the specific "Install Local TTS" button text.
-check "HTTP 429 → quota dialog offers local TTS install" \
-    "yes" "$(grep -qi 'Install Local TTS' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
-
-# Non-429 errors should NOT mention quota
-> "$_LOG"   # clear log
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":"invalid_api_key"}' > "$a"
-    prev="$a"
-done
-printf "401"
-CURLSTUB
-chmod +x "$_STUBS/curl"
-
-check_exit "HTTP 401 → exits 1 (normal error, not quota)" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-
-check "HTTP 401 → dialog does NOT offer local TTS install" \
-    "no" "$(grep -qi 'Install Local TTS' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
+# Default (no backend env at all) also routes local
+rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
+check_exit "default invocation exits 0 (local)" 0 \
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+check "default invocation → mlx_audio called" \
+    "yes" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
+check "default invocation → curl NOT called" \
+    "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
 
 rm -rf "$_STUBS"
-
-# ── 16. Local TTS generation failure ─────────────────────────────
+# ── 14. Local TTS generation failure ─────────────────────────────
 
 section "Local TTS generation failure"
 
 _STUBS=$(mktemp -d)
 _LOG="$_STUBS/osascript.log"
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
 
 # osascript: log dialog calls (ignore volume queries from mute check)
@@ -664,159 +651,29 @@ PYSTUB
 chmod +x "$_STUBS"/*
 
 check_exit "local TTS generation failure → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=local QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
+    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
 
 # Check that the dialog specifically mentions local/generation failure, not just any dialog
 check "local TTS failure → error dialog mentions generation" \
     "yes" "$(grep -qi 'generat' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
 
-rm -rf "$_STUBS"
-
-# ── 17. Auto-fallback when both backends installed ───────────────
-
-section "Auto-fallback (both backends installed)"
-
-_STUBS=$(mktemp -d)
-_MARKERS="$_STUBS/markers"
-_LOG="$_STUBS/osascript.log"
-mkdir -p "$_MARKERS"
-
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-
-# osascript: log dialog calls (ignore volume queries from mute check)
-cat > "$_STUBS/osascript" << STUB
-#!/bin/bash
-case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
-echo "\$*" >> "$_LOG"
-echo "OK"
-STUB
-
-# curl: return 429 (quota exceeded)
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":"quota_exceeded"}' > "$a"
-    prev="$a"
-done
-printf "429"
-CURLSTUB
-
-# python3: handle mlx_audio (for fallback), block daemon, pass through json calls
-cat > "$_STUBS/python3" << STUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$arg" = "--oneshot" ] && _oneshot=true
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-if \$_oneshot; then
-        touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "\$@"; do
-    case "\$arg" in *tts_server.py) exit 1;; esac
-done
-/usr/bin/python3 "\$@"
-STUB
-
-chmod +x "$_STUBS"/*
-
-# Test: 429 + both installed → silent fallback to local (no dialog)
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-check_exit "429 + both installed → exits 0 (silent fallback)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "429 + both → local TTS called as fallback" \
-    "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
-check "429 + both → no dialog shown (silent)" \
-    "no" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
-
-# Test: network failure (curl exits non-zero) + both installed → silent fallback
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"   # exit 7 = connection refused
-chmod +x "$_STUBS/curl"
-
-check_exit "network failure + both installed → exits 0 (silent fallback)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "network failure + both → local TTS called as fallback" \
-    "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
-
-# Test: 429 + both + local TTS FAILS → error dialog (not silent)
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-# Replace python3 stub with one that fails for mlx_audio
-cat > "$_STUBS/python3" << STUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$arg" = "--oneshot" ] && _oneshot=true
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-if \$_oneshot; then
-        exit 1  # simulate local TTS failure
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "\$@"; do
-    case "\$arg" in *tts_server.py) exit 1;; esac
-done
-/usr/bin/python3 "\$@"
-STUB
-chmod +x "$_STUBS/python3"
-# Restore 429 curl stub
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":"quota_exceeded"}' > "$a"
-    prev="$a"
-done
-printf "429"
-CURLSTUB
-chmod +x "$_STUBS/curl"
-
-check_exit "429 + both + local fails → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "429 + both + local fails → error dialog shown" \
-    "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
-
-# Test: network failure + both + local TTS FAILS → error dialog
-rm -f "$_LOG"
-printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"
-chmod +x "$_STUBS/curl"
-
-check_exit "network failure + both + local fails → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=both QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "network failure + both + local fails → error dialog shown" \
-    "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
-
-# Test: network failure + elevenlabs only → error dialog, not fallback
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-check_exit "network failure + elevenlabs only → exits 1" 1 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "network failure + elevenlabs only → error dialog shown" \
-    "yes" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
-check "network failure + elevenlabs only → no fallback to local" \
-    "no" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
+# Failure dialog mentions repairing local TTS, not a cloud fallback
+check "local TTS failure → no cloud fallback language" \
+    "no" "$(grep -qi 'elevenlabs\|cloud\|API key' "$_LOG" 2>/dev/null && echo "yes" || echo "no")"
 
 rm -rf "$_STUBS"
-
-# ── 18. install-local.sh syntax ──────────────────────────────────
+# ── 15. install-local.sh syntax ──────────────────────────────────
 
 section "install-local.sh syntax"
 
 check "bash syntax valid" "0" "$(bash -n "$SCRIPT_DIR/install-local.sh" 2>/dev/null; echo $?)"
 
-# phonemizer-fork is required for espeak fallback (OOV word pronunciation).
-# The upstream "phonemizer" package is missing set_data_path(), which makes
-# misaki's EspeakFallback fail silently — unknown words get dropped.
+check "install-local.sh requires arm64" \
+    "yes" "$(grep -q 'uname -m.*arm64' "$SCRIPT_DIR/install-local.sh" && echo "yes" || echo "no")"
+
+check "install-local.sh fails on non-Apple-Silicon" \
+    "yes" "$(awk '/uname -m.*arm64/,/^fi/' "$SCRIPT_DIR/install-local.sh" | grep -q 'exit 1' && echo "yes" || echo "no")"
+
 check "install-local.sh installs phonemizer-fork (not upstream phonemizer)" \
     "yes" "$(grep -q 'phonemizer-fork' "$SCRIPT_DIR/install-local.sh" && echo "yes" || echo "no")"
 
@@ -827,59 +684,142 @@ check "install-local.sh upgrades existing venvs from phonemizer to phonemizer-fo
     "yes" "$(grep -q 'pip.*uninstall.*phonemizer' "$SCRIPT_DIR/install-local.sh" && \
              grep -q 'pip.*install phonemizer-fork' "$SCRIPT_DIR/install-local.sh" && echo "yes" || echo "no")"
 
-# ── 19. Respeak support: play_audio, TEXT_FILE, STATUS_FILE ──────
+# Local-only config handling
+_STRIP_BLOCK=$(awk '/while IFS= read -r line; do/{f=1} f{print} f&&/done < "\$_CONFIG"/{exit}' "$SCRIPT_DIR/install-local.sh")
+check "install-local.sh strips legacy cloud keys from existing config" \
+    "yes" "$(echo "$_STRIP_BLOCK" | grep -q 'TTS_BACKEND=\*|TTS_BACKENDS_INSTALLED=\*|VOICE_ID=\*|MODEL_ID=\*|STABILITY=\*|SIMILARITY_BOOST=\*|STYLE=\*|USE_SPEAKER_BOOST=\*|SPEED=\*' && echo "yes" || echo "no")"
+
+check "install-local.sh strips legacy LLM_*/OLLAMA_* keys from existing config" \
+    "yes" "$(echo "$_STRIP_BLOCK" | grep -q 'LLM_' && echo "$_STRIP_BLOCK" | grep -q 'OLLAMA_' && echo "yes" || echo "no")"
+
+check "install-local.sh never writes TTS_BACKEND/TTS_BACKENDS_INSTALLED" \
+    "no" "$(grep -qE '^[[:space:]]*(TTS_BACKEND|TTS_BACKENDS_INSTALLED)="' "$SCRIPT_DIR/install-local.sh" && echo "yes" || echo "no")"
+
+_LOCAL_CFG=$(awk "/cat > \"\\\$_CONFIG\" << 'EOF'/{f=1;next} f&&/^EOF\$/{exit} f{print}" "$SCRIPT_DIR/install-local.sh")
+check "install-local.sh new config has exactly 8 keys" \
+    "8" "$(printf '%s\n' "$_LOCAL_CFG" | grep -c '^[A-Z_]*=')"
+check "install-local.sh default LOCAL_VOICE bf_lily" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^LOCAL_VOICE="bf_lily"$' && echo "yes" || echo "no")"
+check "install-local.sh default LOCAL_SPEED 1.0" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^LOCAL_SPEED="1.0"$' && echo "yes" || echo "no")"
+check "install-local.sh default SENTENCE_PAUSE 400" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^SENTENCE_PAUSE="400"$' && echo "yes" || echo "no")"
+check "install-local.sh default STT_MODEL parakeet-v3" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^STT_MODEL="parakeet-v3"$' && echo "yes" || echo "no")"
+check "install-local.sh default STT_LANGUAGE en" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^STT_LANGUAGE="en"$' && echo "yes" || echo "no")"
+check "install-local.sh default STT_CLEANUP on" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^STT_CLEANUP="on"$' && echo "yes" || echo "no")"
+check "install-local.sh default STT_AI_CLEANUP off" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^STT_AI_CLEANUP="off"$' && echo "yes" || echo "no")"
+check "install-local.sh default STT_CLEANUP_MODEL gemma-3-12b-it-qat-4bit" \
+    "yes" "$(printf '%s\n' "$_LOCAL_CFG" | grep -q '^STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"$' && echo "yes" || echo "no")"
+check "install-local.sh new config has no LLM_CLEANUP/LLM_BACKEND" \
+    "no" "$(printf '%s\n' "$_LOCAL_CFG" | grep -qE '^(LLM_CLEANUP|LLM_BACKEND|LLM_MODEL|OLLAMA_HOST|OLLAMA_MODEL)=' && echo "yes" || echo "no")"
+
+# Simulation: existing config keeps local+STT settings, legacy cloud + LLM keys stripped
+_SIM_CONFIG=$(mktemp)
+cat > "$_SIM_CONFIG" << 'SIMCFG'
+TTS_BACKEND="elevenlabs"
+TTS_BACKENDS_INSTALLED="both"
+VOICE_ID="legacy-voice"
+MODEL_ID="eleven_multilingual_v2"
+STABILITY="0.80"
+SIMILARITY_BOOST="0.30"
+STYLE="0.60"
+USE_SPEAKER_BOOST="false"
+SPEED="1.3"
+LLM_CLEANUP="on"
+LLM_BACKEND="ollama"
+LLM_MODEL="mlx-community/legacy"
+OLLAMA_HOST="http://localhost:11434"
+OLLAMA_MODEL="gemma3:4b"
+LOCAL_VOICE="am_adam"
+LOCAL_SPEED="1.2"
+SENTENCE_PAUSE="250"
+STT_MODEL="parakeet-v2"
+STT_LANGUAGE="en"
+STT_CLEANUP="on"
+STT_AI_CLEANUP="off"
+STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"
+SIMCFG
+_SIM_OUT=$(mktemp)
+while IFS= read -r line; do
+    case "$line" in
+        TTS_BACKEND=*|TTS_BACKENDS_INSTALLED=*|VOICE_ID=*|MODEL_ID=*|STABILITY=*|SIMILARITY_BOOST=*|STYLE=*|USE_SPEAKER_BOOST=*|SPEED=*|LLM_*=*|OLLAMA_*=*)
+            ;;
+        *)
+            printf '%s\n' "$line" ;;
+    esac
+done < "$_SIM_CONFIG" > "$_SIM_OUT"
+check "strip sim: legacy cloud keys removed" \
+    "0" "$(grep -cE '^(TTS_BACKEND|TTS_BACKENDS_INSTALLED|VOICE_ID|MODEL_ID|STABILITY|SIMILARITY_BOOST|STYLE|USE_SPEAKER_BOOST|SPEED)=' "$_SIM_OUT" || true)"
+check "strip sim: legacy LLM_*/OLLAMA_* keys removed" \
+    "0" "$(grep -cE '^(LLM_|OLLAMA_)' "$_SIM_OUT" || true)"
+check "strip sim: LOCAL_VOICE preserved" \
+    "am_adam" "$(grep '^LOCAL_VOICE=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "strip sim: LOCAL_SPEED preserved" \
+    "1.2" "$(grep '^LOCAL_SPEED=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "strip sim: SENTENCE_PAUSE preserved" \
+    "250" "$(grep '^SENTENCE_PAUSE=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "strip sim: STT_MODEL preserved" \
+    "parakeet-v2" "$(grep '^STT_MODEL=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "strip sim: STT_CLEANUP_MODEL preserved" \
+    "mlx-community/gemma-3-12b-it-qat-4bit" "$(grep '^STT_CLEANUP_MODEL=' "$_SIM_OUT" | cut -d'"' -f2)"
+rm -f "$_SIM_CONFIG" "$_SIM_OUT"
+
+# ── 16. Respeak support: play_audio, TEXT_FILE, STATUS_FILE ──────
 
 section "Respeak support (play_audio, TEXT_FILE, STATUS_FILE)"
 
-# Verify play_audio function exists in speak.sh
 check "speak.sh defines play_audio function" \
     "yes" "$(grep -q '^play_audio()' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Verify TEXT_FILE and STATUS_FILE paths are defined
 check "speak.sh defines TEXT_FILE path" \
     "yes" "$(grep -q 'TEXT_FILE=.*quoth_text' "$SPEAK_SH" && echo "yes" || echo "no")"
 check "speak.sh defines STATUS_FILE path" \
     "yes" "$(grep -q 'STATUS_FILE=.*quoth_status' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Verify TEXT_FILE is written after text acquisition
 check "speak.sh writes TEXT_FILE" \
     "yes" "$(grep -q 'printf.*TEXT.*TEXT_FILE\|> "$TEXT_FILE"\|>"$TEXT_FILE"' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Verify STATUS_FILE is written in play_audio (with afinfo duration)
-check "play_audio writes STATUS_FILE with afinfo duration" \
+check "play_audio writes STATUS_FILE with afinfo duration fallback" \
     "yes" "$(grep -q 'afinfo.*STATUS_FILE\|STATUS_FILE.*afinfo\|STATUS_FILE' "$SPEAK_SH" && grep -q 'afinfo' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# play_audio always writes 4-line STATUS_FILE (offset defaults to 0)
 check "play_audio: writes offset and len to STATUS_FILE" \
     "yes" "$(awk '/^play_audio\(\)/,/^}/' "$SPEAK_SH" | grep -q '${1:-0}.*${2:-0}' && echo "yes" || echo "no")"
 
-# Functional test: run speak.sh with auto backend (cloud path) and verify files are created
+# Functional test: local pipeline creates TEXT_FILE + STATUS_FILE
 _STUBS=$(mktemp -d)
 _TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
-# afplay stub: exits immediately
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-# afinfo stub: return fake duration
 cat > "$_STUBS/afinfo" << 'STUB'
 #!/bin/bash
 echo "estimated duration: 5.000000 sec"
 STUB
-# curl stub: return 200 with fake audio
-cat > "$_STUBS/curl" << 'STUB'
+cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
-prev=""
-for a in "$@"; do
-    if [ "$prev" = "-o" ]; then printf "fakeaudio" > "$a"; fi
-    prev="$a"
+_oneshot=false; _out=""; _prev=""
+for arg in "\$@"; do
+    [ "\$arg" = "--oneshot" ] && _oneshot=true
+    [ "\$_prev" = "--out" ] && _out="\$arg"
+    _prev="\$arg"
 done
-printf "200"
-STUB
-printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
+if \$_oneshot; then
+    printf "RIFF" > "\${_out:-quoth.wav}"
+    dd if=/dev/zero bs=48 count=5000 >> "\${_out:-quoth.wav}" 2>/dev/null
+    exit 0
+fi
+for arg in "\$@"; do
+    case "\$arg" in *tts_server.py) exit 1;; esac
+done
+/usr/bin/python3 "\$@"
+PYSTUB
 chmod +x "$_STUBS"/*
 
 echo "Hello world. This is a test sentence." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
 check "TEXT_FILE created with piped text" \
@@ -891,8 +831,6 @@ check "STATUS_FILE created" \
 check "STATUS_FILE has four lines (epoch, duration, offset, len)" \
     "4" "$([ -f "$_TESTTMP/quoth_status" ] && wc -l < "$_TESTTMP/quoth_status" | tr -d ' ' || echo "0")"
 
-# First line should be a recent epoch timestamp (within last 60 seconds)
-# Epoch may be fractional (e.g. 1741234567.890) — truncate to integer for arithmetic
 _STATUS_EPOCH=$(head -1 "$_TESTTMP/quoth_status" 2>/dev/null || echo "0")
 _STATUS_EPOCH=${_STATUS_EPOCH%%.*}
 _NOW_EPOCH=$(date +%s)
@@ -900,222 +838,20 @@ _EPOCH_DIFF=$(( ${_NOW_EPOCH:-0} - ${_STATUS_EPOCH:-0} ))
 check "STATUS_FILE epoch is recent (within 60s)" \
     "yes" "$([ "$_EPOCH_DIFF" -ge 0 ] && [ "$_EPOCH_DIFF" -le 60 ] && echo "yes" || echo "no")"
 
-# Second line should be the duration from afinfo stub
-check "STATUS_FILE contains audio duration" \
-    "5.000000" "$([ -f "$_TESTTMP/quoth_status" ] && sed -n '2p' "$_TESTTMP/quoth_status" || echo "none")"
+_STATUS_DUR=$(sed -n '2p' "$_TESTTMP/quoth_status" 2>/dev/null || echo "0")
+check "STATUS_FILE contains WAV-derived audio duration (~5s)" \
+    "yes" "$(echo "$_STATUS_DUR" | awk '{if ($1 >= 4.5 && $1 <= 5.1) print "yes"; else print "no"}')"
 
 rm -rf "$_STUBS" "$_TESTTMP"
+# ── 17. Derive lang_code from voice ──────────────────────────────
 
-# Functional test: run speak.sh with local backend and verify files
-_STUBS=$(mktemp -d)
-_TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-cat > "$_STUBS/afinfo" << 'STUB'
-#!/bin/bash
-echo "estimated duration: 3.500000 sec"
-STUB
-# python3: handle mlx_audio (create fake wav) and pass through otherwise
-cat > "$_STUBS/python3" << PYSTUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot; fake that.
-_out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-for arg in "\$@"; do
-    if [ "\$arg" = "--oneshot" ]; then
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-done
-exit 1  # fail everything else (e.g. daemon start) so tests use the fallback
-PYSTUB
-chmod +x "$_STUBS"/*
+section "Derive lang_code from voice"
 
-echo "Local TTS test sentence." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
-    bash "$SPEAK_SH" >/dev/null 2>&1 || true
-
-check "local backend: TEXT_FILE created" \
-    "Local TTS test sentence." "$(cat "$_TESTTMP/quoth_text" 2>/dev/null)"
-check "local backend: STATUS_FILE created" \
-    "yes" "$([ -f "$_TESTTMP/quoth_status" ] && echo "yes" || echo "no")"
-
-rm -rf "$_STUBS" "$_TESTTMP"
-
-# ── 20. TTS_BACKEND=auto routing ─────────────────────────────────
-
-section "TTS_BACKEND=auto routing"
-
-# Verify default changed in speak.sh
-check "speak.sh default backend is auto" \
-    "yes" "$(grep -q 'TTS_BACKEND:-auto' "$SPEAK_SH" && echo "yes" || echo "no")"
-
-_STUBS=$(mktemp -d)
-_MARKERS="$_STUBS/markers"
-mkdir -p "$_MARKERS"
-
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-cat > "$_STUBS/afinfo" << 'STUB'
-#!/bin/bash
-echo "estimated duration: 5.000000 sec"
-STUB
-
-# curl stub: mark called, return 200
-cat > "$_STUBS/curl" << STUB
-#!/bin/bash
-touch "$_MARKERS/curl_called"
-prev=""
-for a in "\$@"; do
-    if [ "\$prev" = "-o" ]; then printf "fakeaudio" > "\$a"; fi
-    prev="\$a"
-done
-printf "200"
-STUB
-
-# python3 stub: track mlx_audio calls, block daemon, pass through json calls
-cat > "$_STUBS/python3" << STUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$arg" = "--oneshot" ] && _oneshot=true
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-if \$_oneshot; then
-        touch "$_MARKERS/mlx_called"
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "\$@"; do
-    case "\$arg" in *tts_server.py) exit 1;; esac
-done
-/usr/bin/python3 "\$@"
-STUB
-chmod +x "$_STUBS"/*
-
-# Test: auto + API key → ElevenLabs
-rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
-check "auto + API key → curl called (ElevenLabs)" \
-    "yes" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
-check "auto + API key → mlx_audio NOT called" \
-    "no" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
-
-# Test: auto + no API key → local
-rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
-chmod +x "$_STUBS/security"
-bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"' >/dev/null 2>&1 || true
-check "auto + no API key → curl NOT called" \
-    "no" "$([ -f "$_MARKERS/curl_called" ] && echo "yes" || echo "no")"
-check "auto + no API key → mlx_audio called (local)" \
-    "yes" "$([ -f "$_MARKERS/mlx_called" ] && echo "yes" || echo "no")"
-
-# Test: auto + no API key → exits 0 (no error dialog)
-rm -f "$_MARKERS/curl_called" "$_MARKERS/mlx_called"
-check_exit "auto + no API key → exits 0 (silent local)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto ELEVENLABS_API_KEY="" QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-
-rm -rf "$_STUBS"
-
-# ── 21. TTS_BACKEND=auto fallback on failure ─────────────────────
-
-section "TTS_BACKEND=auto fallback on failure"
-
-_STUBS=$(mktemp -d)
-_MARKERS="$_STUBS/markers"
-_LOG="$_STUBS/osascript.log"
-mkdir -p "$_MARKERS"
-
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-cat > "$_STUBS/afinfo" << 'STUB'
-#!/bin/bash
-echo "estimated duration: 5.000000 sec"
-STUB
-cat > "$_STUBS/osascript" << STUB
-#!/bin/bash
-case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
-echo "\$*" >> "$_LOG"
-echo "OK"
-STUB
-
-# curl: simulate network failure
-printf '#!/bin/bash\nexit 7\n' > "$_STUBS/curl"
-
-# python3: handle mlx_audio for fallback, block daemon, pass through json calls
-cat > "$_STUBS/python3" << STUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$arg" = "--oneshot" ] && _oneshot=true
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-if \$_oneshot; then
-        touch "$_MARKERS/mlx_fallback_called"
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "\$@"; do
-    case "\$arg" in *tts_server.py) exit 1;; esac
-done
-/usr/bin/python3 "\$@"
-STUB
-chmod +x "$_STUBS"/*
-
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-check_exit "auto + network failure → exits 0 (falls back)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "auto + network failure → local TTS called" \
-    "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
-check "auto + network failure → no dialog (silent)" \
-    "no" "$([ -s "$_LOG" ] && echo "yes" || echo "no")"
-
-# Test: auto + 429 → silent fallback
-rm -f "$_MARKERS/mlx_fallback_called" "$_LOG"
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":"quota_exceeded"}' > "$a"
-    prev="$a"
-done
-printf "429"
-CURLSTUB
-chmod +x "$_STUBS/curl"
-
-check_exit "auto + 429 → exits 0 (falls back)" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=auto QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-check "auto + 429 → local TTS called" \
-    "yes" "$([ -f "$_MARKERS/mlx_fallback_called" ] && echo "yes" || echo "no")"
-
-rm -rf "$_STUBS"
-
-# ── 22. Auto-derive lang_code from voice ─────────────────────────
-
-section "Auto-derive lang_code from voice"
-
-# speak.sh derives lang_code from the voice prefix (first character)
 check "speak.sh derives lang_code from LOCAL_VOICE" \
     "yes" "$(grep -q 'LOCAL_VOICE:0:1' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Functional test: verify the derived lang_code is passed to mlx_audio
 _STUBS=$(mktemp -d)
 _TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
 cat > "$_STUBS/afinfo" << 'STUB'
@@ -1123,7 +859,6 @@ cat > "$_STUBS/afinfo" << 'STUB'
 echo "estimated duration: 2.000000 sec"
 STUB
 
-# python3: capture the --lang_code argument
 cat > "$_STUBS/python3" << PYSTUB
 #!/bin/bash
 _out=""; _prev=""
@@ -1133,7 +868,6 @@ for arg in "\$@"; do
 done
 for arg in "\$@"; do
     if [ "\$arg" = "--oneshot" ]; then
-        # Capture lang_code
         prev=""
         for a in "\$@"; do
             if [ "\$prev" = "--lang_code" ]; then
@@ -1145,49 +879,82 @@ for arg in "\$@"; do
         exit 0
     fi
 done
-exit 1  # fail non-mlx_audio calls (e.g. daemon) so tests use fallback path
+exit 1
 PYSTUB
 chmod +x "$_STUBS"/*
 
-# Test with American voice → should derive lang_code "a"
-echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
+echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" LOCAL_VOICE=af_heart QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 check "af_heart → lang_code 'a'" \
     "a" "$(cat "$_TESTTMP/captured_lang" 2>/dev/null)"
 
-# Test with British voice → should derive lang_code "b"
 rm -f "$_TESTTMP/captured_lang"
-echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=bf_emma QUOTH_NO_QUEUE_PLAYER=1 \
+echo "test" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" LOCAL_VOICE=bf_emma QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 check "bf_emma → lang_code 'b'" \
     "b" "$(cat "$_TESTTMP/captured_lang" 2>/dev/null)"
 
 rm -rf "$_STUBS" "$_TESTTMP"
+# ── 18. Swift local-only config + dictation keys ─────────────────
 
-# ── 23. Swift auto backend + credits structure ───────────────────
-
-section "Swift auto backend + credits structure"
-
-check "Swift: buildBackendItems includes Auto" \
-    "yes" "$(grep -q '"Auto"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-check "Swift: backend item uses repr auto" \
-    "yes" "$(grep -q '"auto"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-check "Swift: API Key condition uses ttsBackend auto" \
-    "yes" "$(grep -A5 'ttsBackend.*==.*"auto"' "$SETTINGS_SWIFT" | grep -q 'API Key\|apiItem\|api-key\|Credits' && echo "yes" || echo "no")"
-
-check "Swift: fetchCredits method exists" \
-    "yes" "$(grep -q 'func fetchCredits' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-check "Swift: fetchCredits fires for both auto and elevenlabs" \
-    "yes" "$(grep -A2 'func fetchCredits' "$SETTINGS_SWIFT" | grep -q '"elevenlabs"' && echo "yes" || echo "no")"
-
-check "Swift: cachedCredits property exists" \
-    "yes" "$(grep -q 'cachedCredits' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+section "Swift local-only + dictation config"
 
 check "Swift: pickLanguage removed" \
     "yes" "$(! grep -q 'func pickLanguage' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+
+# Local TTS config keys and defaults
+check "Swift: localVoice default bf_lily" \
+    "yes" "$(grep -q 'var localVoice.*= "bf_lily"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: localSpeed default 1.0" \
+    "yes" "$(grep -q 'var localSpeed.*= 1.0' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sentencePause default 400" \
+    "yes" "$(grep -q 'var sentencePause.*= 400' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+
+for _k in LOCAL_VOICE LOCAL_SPEED SENTENCE_PAUSE; do
+    check "Swift: Config load handles $_k" \
+        "yes" "$(grep -q "case \"$_k\"" "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+    check "Swift: Config save writes $_k" \
+        "yes" "$(grep -q "$_k=" "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+done
+
+# TTS AI cleanup config/lifecycle is gone
+for _sym in llmCleanup llmBackend llmDaemonProcess startLLMDaemon stopLLMDaemon \
+            updateLLMDaemon needsLLMDaemon llmServerPath toggleLLMCleanup \
+            LLM_CLEANUP LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL \
+            llm_clean.py llm_server.py; do
+    if grep -q "$_sym" "$SETTINGS_SWIFT"; then _found="yes"; else _found="no"; fi
+    check "Swift: no $_sym (TTS AI cleanup removed)" "no" "$_found"
+done
+
+# Dictation config keys and defaults
+check "Swift: sttModel default parakeet-v3" \
+    "yes" "$(grep -q 'var sttModel.*= "parakeet-v3"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttLanguage default en" \
+    "yes" "$(grep -q 'var sttLanguage.*= "en"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttCleanup default true" \
+    "yes" "$(grep -q 'var sttCleanup.*= true' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttAICleanup default false" \
+    "yes" "$(grep -q 'var sttAICleanup.*= false' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttCleanupModel default gemma-3-12b-it-qat-4bit" \
+    "yes" "$(grep -q 'var sttCleanupModel.*= "mlx-community/gemma-3-12b-it-qat-4bit"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+
+for _k in STT_MODEL STT_LANGUAGE STT_CLEANUP STT_AI_CLEANUP STT_CLEANUP_MODEL; do
+    check "Swift: Config load handles $_k" \
+        "yes" "$(grep -q "case \"$_k\"" "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+    check "Swift: Config save writes $_k" \
+        "yes" "$(grep -q "$_k=" "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+done
+
+check "Swift: sttModels registry has parakeet-v3" \
+    "yes" "$(grep -q '"parakeet-v3"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttModels registry has parakeet-v2" \
+    "yes" "$(grep -q '"parakeet-v2"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttModels registry has whisper-large-v3" \
+    "yes" "$(grep -q '"whisper-large-v3"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: sttModels registry has whisper-large-v3-turbo" \
+    "yes" "$(grep -q '"whisper-large-v3-turbo"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+
+
 
 # ── 24. isSpeakingFlag state machine invariants ──────────────────
 #
@@ -1318,30 +1085,107 @@ _LOCKED_WRITES=$(awk '
 
 check "isSpeakingFlag: total runtime writes == locked writes ($_TOTAL_WRITES)" \
     "$_TOTAL_WRITES" "$_LOCKED_WRITES"
+# ── 23. install.command local-only behavior ───────────────────────
 
-# ── 25. install.command backend choice ────────────────────────────
+section "install.command local-only behavior"
 
-section "install.command backend choice"
+check "install.command requires Apple Silicon (arm64) and exits 1 otherwise" \
+    "yes" "$(grep -q 'uname -m.*arm64' "$SCRIPT_DIR/install.command" && \
+             awk '/IS_ARM64/,/^fi/' "$SCRIPT_DIR/install.command" | grep -q 'exit 1' && echo "yes" || echo "no")"
 
-check "install.command has 3-way backend choice dialog" \
-    "yes" "$(grep -q 'ElevenLabs Only.*Both.*Local Only' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command arm64 dialog says no cloud fallback" \
+    "yes" "$(grep -q 'Quoth requires an Apple Silicon Mac' "$SCRIPT_DIR/install.command" && \
+             grep -q 'no cloud fallback' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-check "install.command maps ElevenLabs Only to elevenlabs backend" \
-    "yes" "$(grep -q '_CFG_BACKEND="elevenlabs"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command has no 3-way backend choice dialog" \
+    "no" "$(grep -q 'ElevenLabs Only.*Both.*Local Only\|_CFG_BACKEND\|BACKEND_CHOICE' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-check "install.command maps Both to auto backend" \
-    "yes" "$(grep -q '_CFG_BACKEND="auto"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command has no API key validation/prompt" \
+    "no" "$(grep -q 'validate_api_key\|prompt_api_key\|v1/user/subscription\|ELEVENLABS_API_KEY' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-check "install.command maps Local Only to local backend" \
-    "yes" "$(grep -q '_CFG_BACKEND="local"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command has no API-key Keychain storage" \
+    "no" "$(grep -q 'add-generic-password\|delete-generic-password' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-check "install.command: Local Only + install fail exits with error" \
-    "yes" "$(awk '/Local Only.*install fail/,/exit 1/' "$SCRIPT_DIR/install.command" \
-        | grep -q 'exit 1' && echo "yes" || \
-        grep -B2 'exit 1' "$SCRIPT_DIR/install.command" | grep -q 'Local Only' && echo "yes" || echo "no")"
+check "install.command installs local TTS unconditionally" \
+    "yes" "$(grep -q 'bash "\$SCRIPT_DIR/install-local.sh"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
-check "install.command: Both + install fail falls back to ElevenLabs" \
-    "yes" "$(grep -q 'ElevenLabs will be used instead' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command local TTS install failure exits 1" \
+    "yes" "$(awk '/mlx_ok -eq 0/,/exit 1/' "$SCRIPT_DIR/install.command" | grep -q 'exit 1' && echo "yes" || echo "no")"
+
+check "install.command welcome says local TTS ~350 MB" \
+    "yes" "$(grep -q 'Install local TTS (Kokoro, ~350 MB)' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "install.command no ~3 GB download claim" \
+    "no" "$(grep -q '~3 GB' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "install.command spin says Local TTS (Kokoro) ~350 MB" \
+    "yes" "$(grep -q 'Installing local TTS (Kokoro).*~350 MB' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "install.command step says Local TTS installed" \
+    "yes" "$(grep -q 'step "Local TTS installed"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+check "install.command welcome says models download on demand" \
+    "yes" "$(grep -q 'download on demand' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+for _f in speak.sh normalize.py tts_server.py stt_server.py stt_clean.py install-local.sh uninstall.command; do
+    check "install.command copies $_f" \
+        "yes" "$(grep -q "cp -f.*$_f" "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+done
+
+check "install.command does not copy llm_clean.py" \
+    "no" "$(grep -q 'cp -f.*llm_clean\.py' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "install.command does not copy llm_server.py" \
+    "no" "$(grep -q 'cp -f.*llm_server\.py' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+_INSTALL_CFG=$(awk "/cat > \"\\\$_EXISTING_CONFIG\" << CFGEOF/{f=1;next} f&&/^CFGEOF\$/{exit} f{print}" "$SCRIPT_DIR/install.command")
+check "install.command default config has 8 keys" \
+    "8" "$(printf '%s\n' "$_INSTALL_CFG" | grep -c '^[A-Z_]*=')"
+check "install.command default config LOCAL_VOICE bf_lily" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^LOCAL_VOICE="bf_lily"$' && echo "yes" || echo "no")"
+check "install.command default config LOCAL_SPEED 1.0" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^LOCAL_SPEED="1.0"$' && echo "yes" || echo "no")"
+check "install.command default config SENTENCE_PAUSE 400" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^SENTENCE_PAUSE="400"$' && echo "yes" || echo "no")"
+check "install.command default config STT_MODEL parakeet-v3" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^STT_MODEL="parakeet-v3"$' && echo "yes" || echo "no")"
+check "install.command default config STT_LANGUAGE en" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^STT_LANGUAGE="en"$' && echo "yes" || echo "no")"
+check "install.command default config STT_CLEANUP on" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^STT_CLEANUP="on"$' && echo "yes" || echo "no")"
+check "install.command default config STT_AI_CLEANUP off" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^STT_AI_CLEANUP="off"$' && echo "yes" || echo "no")"
+check "install.command default config STT_CLEANUP_MODEL gemma-3-12b-it-qat-4bit" \
+    "yes" "$(printf '%s\n' "$_INSTALL_CFG" | grep -q '^STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"$' && echo "yes" || echo "no")"
+check "install.command default config has no LLM_CLEANUP/LLM_BACKEND" \
+    "no" "$(printf '%s\n' "$_INSTALL_CFG" | grep -qE '^(LLM_CLEANUP|LLM_BACKEND|LLM_MODEL|OLLAMA_HOST|OLLAMA_MODEL)=' && echo "yes" || echo "no")"
+check "install.command config has no LLM_CLEANUP/LLM_BACKEND values" \
+    "no" "$(grep -q 'LLM_CLEANUP="off"\|LLM_BACKEND="local"' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+
+_STRIP_BLOCK=$(awk '/while IFS= read -r line; do/{f=1} f{print} f&&/done < "\$_EXISTING_CONFIG"/{exit}' "$SCRIPT_DIR/install.command")
+check "install.command reinstall strips all legacy cloud keys" \
+    "yes" "$(echo "$_STRIP_BLOCK" | grep -q 'TTS_BACKEND=\*|TTS_BACKENDS_INSTALLED=\*|VOICE_ID=\*|MODEL_ID=\*|STABILITY=\*|SIMILARITY_BOOST=\*|STYLE=\*|USE_SPEAKER_BOOST=\*|SPEED=\*' && echo "yes" || echo "no")"
+
+check "install.command reinstall strips legacy LLM_*/OLLAMA_* keys" \
+    "yes" "$(echo "$_STRIP_BLOCK" | grep -q 'LLM_' && echo "$_STRIP_BLOCK" | grep -q 'OLLAMA_' && echo "yes" || echo "no")"
+
+check "install.command reinstall backfills LOCAL_VOICE default" \
+    "yes" "$(grep -q 'LOCAL_VOICE="bf_lily"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'LOCAL_VOICE="bf_lily"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills LOCAL_SPEED default" \
+    "yes" "$(grep -q 'LOCAL_SPEED="1.0"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'LOCAL_SPEED="1.0"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills SENTENCE_PAUSE default" \
+    "yes" "$(grep -q 'SENTENCE_PAUSE="400"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'SENTENCE_PAUSE="400"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills STT_MODEL default" \
+    "yes" "$(grep -q 'STT_MODEL="parakeet-v3"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'STT_MODEL="parakeet-v3"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills STT_LANGUAGE default" \
+    "yes" "$(grep -q 'STT_LANGUAGE="en"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'STT_LANGUAGE="en"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills STT_CLEANUP default" \
+    "yes" "$(grep -q 'STT_CLEANUP="on"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'STT_CLEANUP="on"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills STT_AI_CLEANUP default" \
+    "yes" "$(grep -q 'STT_AI_CLEANUP="off"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'STT_AI_CLEANUP="off"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+check "install.command reinstall backfills STT_CLEANUP_MODEL default" \
+    "yes" "$(grep -q 'STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"' "$SCRIPT_DIR/install.command" && [ "$(grep -c 'STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"' "$SCRIPT_DIR/install.command")" -ge 2 ] && echo "yes" || echo "no")"
+
+
 
 # ── 25b. Quarantine stripping ─────────────────────────────────────
 
@@ -1454,9 +1298,9 @@ check "mlx error sanitized before osascript" \
 check "swift error sanitized before osascript" \
     "yes" "$(grep '_swift_err=.*| tr ' "$SCRIPT_DIR/install.command" | grep -q '"' && echo "yes" || echo "no")"
 
-# security keychain failure must not abort (uses if instead of bare command)
-check "keychain failure handled gracefully" \
-    "yes" "$(grep -q 'if security add-generic-password' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+# API-key Keychain storage is gone (signing keychain remains for code signing only)
+check "no API-key Keychain storage" \
+    "no" "$(grep -q 'add-generic-password\|delete-generic-password\|ELEVENLABS_API_KEY' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
 
 # open $APP_BUNDLE must have || true
 check "open app bundle has || true" \
@@ -1488,8 +1332,8 @@ check "sim: backslashes removed from error message" \
 section "install.command robustness"
 
 # §1: Config must be written BEFORE the app is opened (race condition)
-# The config write block (case $BACKEND_CHOICE) must appear before open "$APP_BUNDLE"
-_cfg_line=$(grep -n '^case.*BACKEND_CHOICE' "$SCRIPT_DIR/install.command" | head -1 | cut -d: -f1)
+# The config write block (_EXISTING_CONFIG) must appear before open "$APP_BUNDLE"
+_cfg_line=$(grep -n '^_EXISTING_CONFIG=' "$SCRIPT_DIR/install.command" | head -1 | cut -d: -f1)
 _open_line=$(grep -n 'open "\$APP_BUNDLE"' "$SCRIPT_DIR/install.command" | head -1 | cut -d: -f1)
 check "§1: config written before app launch" \
     "yes" "$( [ -n "$_cfg_line" ] && [ -n "$_open_line" ] && [ "$_cfg_line" -lt "$_open_line" ] && echo "yes" || echo "no")"
@@ -1541,11 +1385,11 @@ check "§9: existing config preserved on re-install" \
     "yes" "$(grep -q 'if.*-f.*config.*existing\|Existing.*config\|existing settings preserved\|preserve.*config\|read.*line.*config' "$SCRIPT_DIR/install.command" \
         && echo "yes" || echo "no")"
 
-# §9 simulation: merge logic updates backend but preserves other fields
+# §9 simulation: legacy cloud + LLM keys stripped, local/STT settings preserved, missing keys backfilled
 _SIM_CONFIG=$(mktemp)
 cat > "$_SIM_CONFIG" << 'SIMCFG'
-TTS_BACKEND="local"
-TTS_BACKENDS_INSTALLED="local"
+TTS_BACKEND="elevenlabs"
+TTS_BACKENDS_INSTALLED="both"
 VOICE_ID="custom-voice-id"
 MODEL_ID="eleven_multilingual_v2"
 STABILITY="0.80"
@@ -1553,31 +1397,67 @@ SIMILARITY_BOOST="0.30"
 STYLE="0.60"
 USE_SPEAKER_BOOST="false"
 SPEED="1.3"
+LLM_CLEANUP="on"
+LLM_BACKEND="ollama"
+LLM_MODEL="mlx-community/legacy"
+OLLAMA_HOST="http://localhost:11434"
+OLLAMA_MODEL="gemma3:4b"
 LOCAL_VOICE="am_adam"
 LOCAL_SPEED="1.2"
+SENTENCE_PAUSE="250"
+STT_MODEL="parakeet-v2"
 SIMCFG
 
-# Simulate the merge: update backend fields, preserve rest
 _SIM_OUT=$(mktemp)
-_CFG_BACKEND="auto"
-_CFG_INSTALLED="both"
+_has_local_voice=false
+_has_local_speed=false
+_has_sentence_pause=false
+_has_stt_model=false
+_has_stt_language=false
+_has_stt_cleanup=false
+_has_stt_ai_cleanup=false
+_has_stt_cleanup_model=false
 while IFS= read -r line; do
     case "$line" in
-        TTS_BACKEND=*)           echo "TTS_BACKEND=\"$_CFG_BACKEND\"" ;;
-        TTS_BACKENDS_INSTALLED=*) echo "TTS_BACKENDS_INSTALLED=\"$_CFG_INSTALLED\"" ;;
-        *)                        echo "$line" ;;
+        TTS_BACKEND=*|TTS_BACKENDS_INSTALLED=*|VOICE_ID=*|MODEL_ID=*|STABILITY=*|SIMILARITY_BOOST=*|STYLE=*|USE_SPEAKER_BOOST=*|SPEED=*|LLM_*=*|OLLAMA_*=*)
+            ;;
+        LOCAL_VOICE=*)        _has_local_voice=true;        printf '%s\n' "$line" ;;
+        LOCAL_SPEED=*)        _has_local_speed=true;        printf '%s\n' "$line" ;;
+        SENTENCE_PAUSE=*)     _has_sentence_pause=true;     printf '%s\n' "$line" ;;
+        STT_MODEL=*)          _has_stt_model=true;          printf '%s\n' "$line" ;;
+        STT_LANGUAGE=*)       _has_stt_language=true;       printf '%s\n' "$line" ;;
+        STT_CLEANUP=*)        _has_stt_cleanup=true;        printf '%s\n' "$line" ;;
+        STT_AI_CLEANUP=*)     _has_stt_ai_cleanup=true;     printf '%s\n' "$line" ;;
+        STT_CLEANUP_MODEL=*)  _has_stt_cleanup_model=true;  printf '%s\n' "$line" ;;
+        *)                    printf '%s\n' "$line" ;;
     esac
 done < "$_SIM_CONFIG" > "$_SIM_OUT"
-check "§9 sim: backend updated" \
-    "auto" "$(grep '^TTS_BACKEND=' "$_SIM_OUT" | cut -d'"' -f2)"
-check "§9 sim: backends_installed updated" \
-    "both" "$(grep '^TTS_BACKENDS_INSTALLED=' "$_SIM_OUT" | cut -d'"' -f2)"
-check "§9 sim: voice preserved" \
-    "custom-voice-id" "$(grep '^VOICE_ID=' "$_SIM_OUT" | cut -d'"' -f2)"
-check "§9 sim: speed preserved" \
-    "1.3" "$(grep '^SPEED=' "$_SIM_OUT" | cut -d'"' -f2)"
+$_has_local_voice        || printf 'LOCAL_VOICE="bf_lily"\n' >> "$_SIM_OUT"
+$_has_local_speed        || printf 'LOCAL_SPEED="1.0"\n' >> "$_SIM_OUT"
+$_has_sentence_pause     || printf 'SENTENCE_PAUSE="400"\n' >> "$_SIM_OUT"
+$_has_stt_model          || printf 'STT_MODEL="parakeet-v3"\n' >> "$_SIM_OUT"
+$_has_stt_language       || printf 'STT_LANGUAGE="en"\n' >> "$_SIM_OUT"
+$_has_stt_cleanup        || printf 'STT_CLEANUP="on"\n' >> "$_SIM_OUT"
+$_has_stt_ai_cleanup     || printf 'STT_AI_CLEANUP="off"\n' >> "$_SIM_OUT"
+$_has_stt_cleanup_model  || printf 'STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"\n' >> "$_SIM_OUT"
+check "§9 sim: legacy cloud keys stripped" \
+    "0" "$(grep -cE '^(TTS_BACKEND|TTS_BACKENDS_INSTALLED|VOICE_ID|MODEL_ID|STABILITY|SIMILARITY_BOOST|STYLE|USE_SPEAKER_BOOST|SPEED)=' "$_SIM_OUT" || true)"
+check "§9 sim: legacy LLM_*/OLLAMA_* keys stripped" \
+    "0" "$(grep -cE '^(LLM_|OLLAMA_)' "$_SIM_OUT" || true)"
 check "§9 sim: local_voice preserved" \
     "am_adam" "$(grep '^LOCAL_VOICE=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: local_speed preserved" \
+    "1.2" "$(grep '^LOCAL_SPEED=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: sentence_pause preserved" \
+    "250" "$(grep '^SENTENCE_PAUSE=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: STT_MODEL preserved" \
+    "parakeet-v2" "$(grep '^STT_MODEL=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: missing STT_LANGUAGE backfilled to en" \
+    "en" "$(grep '^STT_LANGUAGE=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: missing STT_AI_CLEANUP backfilled to off" \
+    "off" "$(grep '^STT_AI_CLEANUP=' "$_SIM_OUT" | cut -d'"' -f2)"
+check "§9 sim: missing STT_CLEANUP_MODEL backfilled to gemma" \
+    "mlx-community/gemma-3-12b-it-qat-4bit" "$(grep '^STT_CLEANUP_MODEL=' "$_SIM_OUT" | cut -d'"' -f2)"
 rm -f "$_SIM_CONFIG" "$_SIM_OUT"
 
 # §12: No set +e / set -e toggles — uses if/else for error handling
@@ -1651,85 +1531,36 @@ check "§6 sim: grep skips non-error lines" \
     "no" "$(echo "$_grep_err" | grep -q 'Downloading' && echo "yes" || echo "no")"
 rm -f "$_SIM_LOG2"
 
-# ── 26. Backend submenu always visible ───────────────────────────
 
-section "Backend submenu always visible"
+# ── 25. Local TTS setup (Swift) ──────────────────────────────────
 
-# rebuildMenu must call buildBackendItems unconditionally (no if-guard
-# checking backendsInstalled around it).
-_GUARDED_BACKEND=$(awk '
-    /backendsInstalled.*==.*"both"/ { in_guard=1 }
-    in_guard && /buildBackendItems/ { found=1 }
-    in_guard && /\}/ { in_guard=0 }
-    END { print (found ? "yes" : "no") }
-' "$SETTINGS_SWIFT")
+section "Local TTS setup (Swift)"
 
-check "rebuildMenu: backend submenu NOT behind backendsInstalled guard" \
-    "no" "$_GUARDED_BACKEND"
-
-check "rebuildMenu: buildBackendItems still called" \
-    "yes" "$(grep -q 'buildBackendItems' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-# ── 27. Guided setup for Local backend ──────────────────────────
-
-section "Guided setup for Local backend"
-
-# pickBackend must check local readiness when selecting "local"
-check "pickBackend: handles local backend readiness" \
-    "yes" "$(awk '/func pickBackend/,/^    \}/' "$SETTINGS_SWIFT" \
-        | grep -q 'local\|Local\|backendsInstalled' && echo "yes" || echo "no")"
-
-# Apple Silicon detection must exist somewhere in the file
 check "Swift: Apple Silicon check exists" \
     "yes" "$(grep -q 'arm64\|isAppleSilicon\|utsname' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# A method to run install-local.sh must exist
 check "Swift: runInstallLocal method exists" \
     "yes" "$(grep -q 'installLocal\|install-local\|runInstallLocal' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# Install must run on a background queue (not block UI)
 check "Swift: local install runs async (background queue)" \
-    "yes" "$(awk '/func runInstallLocal/,/^    \}/' "$SETTINGS_SWIFT" \
-        | grep -q 'DispatchQueue.*global' && echo "yes" || echo "no")"
+    "yes" "$(awk '/func runInstallLocal/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'DispatchQueue.*global' && echo "yes" || echo "no")"
 
-# Install result dialog must exist
 check "Swift: install result dialog exists" \
     "yes" "$(grep -q 'showInstallResult\|Installation Failed\|Local TTS Installed\|installed.*successfully' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# ── 28. Guided setup for Auto backend ───────────────────────────
+check "Swift: isLocalInstalled checks mlx_audio in venv" \
+    "yes" "$(awk '/var isLocalInstalled/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'mlx_audio' && echo "yes" || echo "no")"
 
-section "Guided setup for Auto backend"
+check "Swift: offerLocalInstall checks Apple Silicon" \
+    "yes" "$(awk '/func offerLocalInstall/,/^    \}/' "$SETTINGS_SWIFT" | grep -q 'isAppleSilicon' && echo "yes" || echo "no")"
 
-# pickBackend must handle the auto case (the else branch)
-check "pickBackend: handles auto backend" \
-    "yes" "$(awk '/func pickBackend/,/^    \}/' "$SETTINGS_SWIFT" \
-        | grep -q 'auto\|hasKey.*hasLocal' && echo "yes" || echo "no")"
+check "Swift: menu has Install Local TTS item" \
+    "yes" "$(grep -q 'Install Local TTS' "$SETTINGS_SWIFT" && grep -q 'installLocalTTS' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# Soft/optional API key prompt for auto (Skip button instead of Cancel)
-check "Swift: optional API key dialog exists (Skip button)" \
-    "yes" "$(grep -q 'Skip\|optional.*Bool' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
+check "Swift: no Backend submenu" \
+    "no" "$(grep -q 'buildBackendItems\|ttsBackend\|TTS_BACKEND\|Backend submenu\|"Backend"' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
 
-# ── 29. Auto shows both voice submenus ──────────────────────────
 
-section "Auto shows both voice submenus"
-
-# When backend is auto, rebuildMenu should show both voice submenus.
-# Use grep -A to capture lines after the auto branch.
-check "rebuildMenu: auto shows ElevenLabs voice section" \
-    "yes" "$(grep -q 'showEl.*=.*auto' "$SETTINGS_SWIFT" && \
-        grep -q 'if showEl' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-check "rebuildMenu: auto shows Local voice section (when installed)" \
-    "yes" "$(grep -q 'showLocal.*=.*local\|showLocal.*auto.*isLocalInstalled' "$SETTINGS_SWIFT" && \
-        grep -q 'if showLocal' "$SETTINGS_SWIFT" && echo "yes" || echo "no")"
-
-# ── 30. pickBackend calls scheduleRespeak ────────────────────────
-
-section "pickBackend calls scheduleRespeak"
-
-check "pickBackend: calls scheduleRespeak" \
-    "yes" "$(awk '/func pickBackend/,/^    \}/' "$SETTINGS_SWIFT" \
-        | grep -q 'scheduleRespeak' && echo "yes" || echo "no")"
 
 # ── 31. Standalone Python download fallback ────────────────────────
 
@@ -1894,9 +1725,9 @@ check "Quoth.swift: applicationWillTerminate stops daemon" \
 
 check "Quoth.swift: applicationWillTerminate kills current process" \
     "yes" "$(awk '/applicationWillTerminate/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'killCurrentProcess' && echo "yes" || echo "no")"
+# ── 26. Local speed settings ─────────────────────────────────────
 
-# ── 35. Per-backend speed settings ──────────────────────────────
-section "Per-backend speed"
+section "Local speed settings"
 
 check "speak.sh: LOCAL_SPEED variable defined" \
     "yes" "$(grep -q 'LOCAL_SPEED=' "$SPEAK_SH" && echo "yes" || echo "no")"
@@ -1907,13 +1738,12 @@ check "speak.sh: LOCAL_SPEED env var saved before config sourcing" \
 check "speak.sh: LOCAL_SPEED restored with env var priority" \
     "yes" "$(grep -q '_ENV_LOCAL_SPEED:-' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh: SPEED env var saved before config sourcing" \
-    "yes" "$(grep -q '_ENV_SPEED=' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no legacy SPEED env capture" \
+    "no" "$(grep -q '_ENV_SPEED=' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 check "speak.sh: local TTS uses LOCAL_SPEED" \
     "yes" "$(grep -q '_SPEED=\"\$LOCAL_SPEED\"' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# python3 check was removed (json_encode is pure bash; split_sentences has its own fallback)
 check "speak.sh: no hard exit for missing python3" \
     "0" "$(grep -c 'command -v python3.*exit 1' "$SPEAK_SH" || true)"
 
@@ -1940,6 +1770,7 @@ check "install.command: LOCAL_SPEED in default config" \
 
 check "tts_server.py: warmup uses bf_lily" \
     "yes" "$(grep -q 'bf_lily' "$TTS_SERVER" && echo "yes" || echo "no")"
+
 
 # ── 33. MLX memory management ───────────────────────────────────
 
@@ -2170,8 +2001,7 @@ check "speak.sh: unmutes system audio on confirmation" \
 
 check "speak.sh: mute check exits on Cancel" \
     "yes" "$(awk '/MUTE_CHECKED/,/exit 0/' "$SPEAK_SH" | grep -q 'exit 0' && echo "yes" || echo "no")"
-
-# ── 39. Sentence-by-sentence generation ──────────────────────────
+# ── 27. Sentence-by-sentence generation ──────────────────────────
 
 section "Sentence-by-sentence generation"
 
@@ -2181,15 +2011,16 @@ check "speak.sh: split_sentences function exists" \
 check "speak.sh: split_sentences uses regex on sentence boundaries" \
     "yes" "$(grep -q 're.split' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-check "speak.sh: run_elevenlabs_tts function exists" \
-    "yes" "$(grep -q 'run_elevenlabs_tts()' "$SPEAK_SH" && echo "yes" || echo "no")"
+check "speak.sh: no run_elevenlabs_tts function" \
+    "no" "$(grep -q 'run_elevenlabs_tts' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Pipeline loops parse offset/len from split_sentences and pass to play_audio
-check "speak.sh: local loop passes sentence offset to play_audio" \
-    "yes" "$(awk '/TTS_BACKEND.*=.*local/,/^else/' "$SPEAK_SH" | grep -q 'play_audio.*_OFFSET.*_SENT_LEN' && echo "yes" || echo "no")"
+# Pipeline loop parses offset/len from split_sentences and passes to play_audio
+_PIPE_LOOP=$(awk '/^while IFS=.*read -r _OFFSET _SENT_LEN _SENTENCE/,/^done <<< "\$_SENTENCES"/' "$SPEAK_SH")
+check "speak.sh: pipeline loop passes sentence offset to play_audio" \
+    "yes" "$(echo "$_PIPE_LOOP" | grep -q 'play_audio.*_OFFSET.*_SENT_LEN' && echo "yes" || echo "no")"
 
-check "speak.sh: cloud loop passes sentence offset to play_audio" \
-    "yes" "$(awk '/ElevenLabs.*cloud/,/^fi/' "$SPEAK_SH" | grep -q 'play_audio.*_OFFSET.*_SENT_LEN' && echo "yes" || echo "no")"
+check "speak.sh: single local pipeline loop only" \
+    "1" "$(grep -c '^while IFS=.*read -r _OFFSET _SENT_LEN _SENTENCE' "$SPEAK_SH")"
 
 # Functional tests for sentence splitting
 _SPLIT_PY="${VENV_PYTHON:-python3}"
@@ -2239,6 +2070,7 @@ check "split: handles exclamation marks" \
 check "split: no split mid-sentence" \
     "1" "$(_split_count "Hello world without punctuation")"
 
+
 # ── 40. PID and toggle mechanism ─────────────────────────────────
 
 section "PID and toggle mechanism"
@@ -2254,8 +2086,7 @@ check "speak.sh: play_audio does NOT write to PID file" \
 
 check "speak.sh: toggle reads PID file and kills process" \
     "yes" "$(grep -q 'kill "\$OLD_PID"' "$SPEAK_SH" && echo "yes" || echo "no")"
-
-# ── 41. Audio pipeline (overlapping generation and playback) ──────
+# ── 28. Audio pipeline (overlapping generation and playback) ──────
 
 section "Audio pipeline (overlapping generation and playback)"
 
@@ -2263,22 +2094,18 @@ section "Audio pipeline (overlapping generation and playback)"
 check "play_audio is non-blocking (no wait inside)" \
     "0" "$(awk '/^play_audio\(\)/,/^}/' "$SPEAK_SH" | grep -c 'wait')"
 
-# wait_audio function must exist
 check "wait_audio() defined" \
     "yes" "$(grep -q '^wait_audio()' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# wait_audio must wait for PLAY_PID
 check "wait_audio waits for PLAY_PID" \
     "yes" "$(awk '/^wait_audio\(\)/,/^}/' "$SPEAK_SH" | grep -q 'wait.*PLAY_PID' && echo "yes" || echo "no")"
 
-# Pipeline: previous temp file tracking
 check "_PREV_TMP_FILE initialized" \
     "yes" "$(grep -q '_PREV_TMP_FILE=""' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 check "_PREV_TMP_DIR initialized" \
     "yes" "$(grep -q '_PREV_TMP_DIR=""' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Cleanup must handle previous temp files (from the pipeline)
 check "cleanup removes _PREV_TMP_FILE" \
     "yes" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q '_PREV_TMP_FILE' && echo "yes" || echo "no")"
 
@@ -2286,7 +2113,7 @@ check "cleanup removes _PREV_TMP_DIR" \
     "yes" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q '_PREV_TMP_DIR' && echo "yes" || echo "no")"
 
 # Local sentence loop: wait_audio before play_audio (pipeline pattern)
-_LOCAL_LOOP=$(awk '/TTS_BACKEND.*=.*local/,/^else/' "$SPEAK_SH")
+_LOCAL_LOOP=$(awk '/^while IFS=.*read -r _OFFSET _SENT_LEN _SENTENCE/,/^done <<< "\$_SENTENCES"/' "$SPEAK_SH")
 check "local loop: calls wait_audio" \
     "yes" "$(echo "$_LOCAL_LOOP" | grep -q 'wait_audio' && echo "yes" || echo "no")"
 
@@ -2296,31 +2123,12 @@ check "local loop: wait_audio before play_audio" \
 check "local loop: final wait_audio after loop" \
     "yes" "$(awk '/done <<< "\$_SENTENCES"/,/TEXT="\$_SAVED_TEXT"/' "$SPEAK_SH" | grep -q 'wait_audio' && echo "yes" || echo "no")"
 
-# Cloud sentence loop: wait_audio before play_audio (pipeline pattern)
-_CLOUD_LOOP=$(awk '/ElevenLabs.*cloud/,/done <<< "\$_SENTENCES"/' "$SPEAK_SH")
-check "cloud loop: calls wait_audio" \
-    "yes" "$(echo "$_CLOUD_LOOP" | grep -q 'wait_audio' && echo "yes" || echo "no")"
-
-check "cloud loop: wait_audio before play_audio" \
-    "yes" "$(echo "$_CLOUD_LOOP" | awk '/wait_audio/{found=1} /play_audio/{if(found) {print "yes"; exit}}' | head -1)"
-
-check "cloud loop: final wait_audio after loop" \
-    "yes" "$(awk '/done <<< "\$_SENTENCES"/{n++} n==2,/\$_FIRST/{if(/wait_audio/){print "yes"; exit}}' "$SPEAK_SH" | head -1)"
-
-# Fallback paths must call wait_audio after play_audio
-# (network failure fallback, 429 fallback, install-local fallback)
-_FALLBACK_SECTION=$(awk '/first sentence failed/,/^fi$/' "$SPEAK_SH")
-_FALLBACK_PLAY_COUNT=$(echo "$_FALLBACK_SECTION" | grep -c 'play_audio' || true)
-_FALLBACK_WAIT_COUNT=$(echo "$_FALLBACK_SECTION" | grep -c 'wait_audio' || true)
-check "fallback paths: wait_audio after every play_audio" \
-    "yes" "$([ "$_FALLBACK_PLAY_COUNT" -gt 0 ] && [ "$_FALLBACK_WAIT_COUNT" -ge "$_FALLBACK_PLAY_COUNT" ] && echo "yes" || echo "no")"
-
-# Previous temp file cleanup in loops
 check "local loop: cleans up _PREV_TMP_FILE" \
     "yes" "$(echo "$_LOCAL_LOOP" | grep -q '_PREV_TMP_FILE' && echo "yes" || echo "no")"
 
-check "cloud loop: cleans up _PREV_TMP_FILE" \
-    "yes" "$(echo "$_CLOUD_LOOP" | grep -q '_PREV_TMP_FILE' && echo "yes" || echo "no")"
+check "speak.sh: no cloud sentence loop" \
+    "no" "$(grep -q 'ElevenLabs.*cloud\|TTS_BACKEND.*=.*local' "$SPEAK_SH" && echo "yes" || echo "no")"
+
 
 # ── 42. Daemon generation lock (thread safety) ──────────────────
 
@@ -2361,16 +2169,20 @@ check "trap TERM exits 143" \
 # cleanup only removes PID_FILE if it's ours (prevents clobbering a new instance)
 check "cleanup conditionally removes own PID_FILE" \
     "yes" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q 'cat "\$PID_FILE".*\$\$' && echo "yes" || echo "no")"
-
-# ── 44. set -e containment ──────────────────────────────────────
+# ── 29. set -e containment ──────────────────────────────────────
 
 section "set -e containment"
 
-# run_elevenlabs_tts must NOT leak set -e to the global scope.
-# The script has no global set -e, so the function must not call set -e.
-_EL_FUNC=$(awk '/^run_elevenlabs_tts\(\)/,/^}/' "$SPEAK_SH")
-check "run_elevenlabs_tts: does not contain set -e (no leak)" \
-    "0" "$(echo "$_EL_FUNC" | grep -c 'set -e' || true)"
+# run_local_tts must NOT leak set -e to the global scope.
+check "run_local_tts: does not contain set -e (no leak)" \
+    "0" "$(awk '/^run_local_tts\(\)/,/^}/' "$SPEAK_SH" | grep -c 'set -e' || true)"
+
+check "speak.sh: cleanup defensively uses set +e" \
+    "yes" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q 'set +e' && echo "yes" || echo "no")"
+
+check "speak.sh: no run_elevenlabs_tts function" \
+    "no" "$(grep -q 'run_elevenlabs_tts' "$SPEAK_SH" && echo "yes" || echo "no")"
+
 
 # ── 45. PID file safety ──────────────────────────────────────────
 
@@ -2421,9 +2233,9 @@ check "_DAEMON_PID initialized in shared state" \
 check "cleanup kills _DAEMON_PID children (pkill -P + kill)" \
     "yes" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q 'pkill -P "\$_DAEMON_PID"' && echo "yes" || echo "no")"
 
-# curl runs in background + wait (interruptible by SIGTERM)
-check "curl runs in background (& + wait)" \
-    "yes" "$(awk '/^run_elevenlabs_tts\(\)/,/^}/' "$SPEAK_SH" | grep -q '_CURL_PID=\$!' && echo "yes" || echo "no")"
+# No cloud curl path remains in speak.sh
+check "speak.sh: no curl background path" \
+    "no" "$(grep -q 'curl' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # Daemon request runs in background + wait (interruptible by SIGTERM)
 check "daemon request runs in background (& + wait)" \
@@ -2634,9 +2446,9 @@ section "Temp file lifecycle"
 check "run_local_tts does NOT delete TMP_FILE at start" \
     "no" "$(awk '/^run_local_tts\(\)/,/^}/' "$SPEAK_SH" | head -5 | grep -q 'rm -f "\$TMP_FILE"' && echo "yes" || echo "no")"
 
-# ElevenLabs: mktemp failure returns 1
-check "run_elevenlabs_tts: mktemp failure returns 1" \
-    "yes" "$(awk '/^run_elevenlabs_tts\(\)/,/^}/' "$SPEAK_SH" | grep -q '\[ -z "\$TMP_FILE" \].*return 1' && echo "yes" || echo "no")"
+# No cloud TTS function remains
+check "speak.sh: no run_elevenlabs_tts" \
+    "no" "$(grep -q 'run_elevenlabs_tts' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # Daemon generate_audio: tmp_dir is assigned BEFORE the try block
 # (so it's in scope in the except handler)
@@ -2679,59 +2491,28 @@ check "daemon: connection closed in finally" \
 # to read the last playback timestamp. Stale data is benign (the app checks age).
 check "cleanup does NOT remove STATUS_FILE (persists for app)" \
     "no" "$(awk '/^cleanup\(\)/,/^}/' "$SPEAK_SH" | grep -q 'STATUS_FILE' && echo "yes" || echo "no")"
-
-# ── 48. Pipeline state edge cases ────────────────────────────────
+# ── 30. Pipeline state edge cases ────────────────────────────────
 
 section "Pipeline state edge cases"
 
-# wait_audio is safe when PLAY_PID is empty (guarded by -n)
 check "wait_audio guards empty PLAY_PID" \
     "yes" "$(awk '/^wait_audio\(\)/,/^}/' "$SPEAK_SH" | grep -q '\[ -n "\$PLAY_PID" \]' && echo "yes" || echo "no")"
 
-# wait_audio clears PLAY_PID after waiting (prevents double-kill)
 check "wait_audio clears PLAY_PID" \
     "yes" "$(awk '/^wait_audio\(\)/,/^}/' "$SPEAK_SH" | grep -q 'PLAY_PID=""' && echo "yes" || echo "no")"
 
-# wait_audio uses || true (handles non-zero exit from afplay)
 check "wait_audio tolerates afplay failure (|| true)" \
     "yes" "$(awk '/^wait_audio\(\)/,/^}/' "$SPEAK_SH" | grep -q '|| true' && echo "yes" || echo "no")"
 
-# _FIRST flag: local path shows error dialog only on first sentence failure
+# _FIRST flag: error dialog only on first sentence failure
+_PIPE_LOOP=$(awk '/^while IFS=.*read -r _OFFSET _SENT_LEN _SENTENCE/,/^done <<< "\$_SENTENCES"/' "$SPEAK_SH")
 check "local loop: error dialog only on first sentence" \
-    "yes" "$(awk '/TTS_BACKEND.*=.*local/,/^else/' "$SPEAK_SH" | grep -q '\$_FIRST.*_ok.*-ne 0' && echo "yes" || echo "no")"
+    "yes" "$(echo "$_PIPE_LOOP" | grep -q '\$_FIRST.*_ok.*-ne 0' && echo "yes" || echo "no")"
 
-# _FIRST flag: cloud path breaks to error handler only on first sentence
-check "cloud loop: single break on TTS failure" \
-    "yes" "$(awk '/ElevenLabs.*cloud/,/done/' "$SPEAK_SH" | grep -q 'break' && echo "yes" || echo "no")"
-
-# Single sentence works: wait_audio after loop catches it
 check "pipeline handles single sentence (wait_audio after loop)" \
     "yes" "$(awk '/done <<< "\$_SENTENCES"/{found++} found==1 && /wait_audio/{print "yes"; exit}' "$SPEAK_SH" | head -1)"
 
-# ── 49. Cloud TTS failure modes ──────────────────────────────────
 
-section "Cloud TTS failure modes"
-
-# curl has --max-time timeout
-check "curl has --max-time for timeout protection" \
-    "yes" "$(awk '/^run_elevenlabs_tts/,/^}/' "$SPEAK_SH" | grep -q 'max-time' && echo "yes" || echo "no")"
-
-# Mid-stream cloud failure stops silently (no dialog)
-check "cloud TTS HTTP error: shows dialog" \
-    "yes" "$(awk '/HTTP_CODE.*!=.*200/,/osascript/' "$SPEAK_SH" | grep -q 'osascript' && echo "yes" || echo "no")"
-
-# Fallback: network failure with both backends → tries local
-check "network failure + both: runs run_local_tts" \
-    "yes" "$(awk '/Network failure/,/HTTP 429/' "$SPEAK_SH" | grep -q 'run_local_tts' && echo "yes" || echo "no")"
-
-# Fallback: 429 with both backends → tries local
-check "429 + both: runs run_local_tts" \
-    "yes" "$(awk '/HTTP 429/,/Handle other/' "$SPEAK_SH" | grep -q 'run_local_tts' && echo "yes" || echo "no")"
-
-# JSON encoding failure: CURL_EXIT/HTTP_CODE uninitialized.
-# The error handler checks [ -z "$HTTP_CODE" ] which catches this.
-check "error handler catches unset HTTP_CODE (JSON failure)" \
-    "yes" "$(awk '/first sentence failed/,/fi$/' "$SPEAK_SH" | grep -q '\-z "\$HTTP_CODE"' && echo "yes" || echo "no")"
 
 # ── 50. Local TTS failure modes ──────────────────────────────────
 
@@ -3162,143 +2943,16 @@ check "sim-local: real-world no errors" \
     "0" "$(grep -c 'ERROR:' "$_SIM_LOG" 2>/dev/null || true)"
 
 rm -rf "$_SIMDIR"
-
-# ── 57. Simulation: cloud pipeline with fake curl ──────────────────
-
-section "Simulation: cloud pipeline with fake curl"
-
-_SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
-_SIM_LOG="$_SIMDIR/play.log"
-
-# Create a fake cloud TTS driver
-cat > "$_SIMDIR/sim_cloud.sh" << 'SIMEOF'
-#!/bin/bash
-_SIMDIR="$1"
-_SIM_LOG="$_SIMDIR/play.log"
-STATUS_FILE="$_SIMDIR/status"
-PID_FILE="$_SIMDIR/tts.pid"
-TMP_FILE=""
-PLAY_PID=""
-_PREV_TMP_FILE=""
-HTTP_CODE=""
-CURL_EXIT=0
-
-echo "$$" > "$PID_FILE"
-
-cleanup() {
-    set +e
-    pkill -P $$ 2>/dev/null
-    [ -n "$PLAY_PID" ] && kill "$PLAY_PID" 2>/dev/null
-    rm -f "$TMP_FILE" "$_PREV_TMP_FILE"
-    [ -f "$PID_FILE" ] && [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"
-}
-trap cleanup EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
-
-split_sentences() {
-    python3 -c "
-import re, sys
-text = sys.stdin.read().rstrip('\n')
-parts = re.split(r'(?<=[.!?])\s+', text)
-pos = 0
-for p in parts:
-    p = p.strip()
-    if not p:
-        continue
-    idx = text.find(p, pos)
-    if idx == -1:
-        idx = pos
-    print(f'{idx}\t{len(p)}\t{p}')
-    pos = idx + len(p)
-" <<< "$1" 2>/dev/null || printf '0\t%d\t%s\n' "${#1}" "$1"
-}
-
-run_elevenlabs_tts() {
-    local sentence="$1"
-    TMP_FILE=$(mktemp "${TMPDIR:-/tmp}/quoth_sim_tts_XXXXXXXXXX")
-    printf '%s' "$sentence" > "$TMP_FILE"
-    sleep 0.01
-    HTTP_CODE="200"
-    CURL_EXIT=0
-    [ -s "$TMP_FILE" ]
-}
-
-play_audio() {
-    if [ ! -s "$TMP_FILE" ]; then
-        echo "ERROR:file_missing_at_play:$TMP_FILE" >> "$_SIM_LOG"
-        return
-    fi
-    local content
-    content=$(cat "$TMP_FILE")
-    echo "PLAY:$content" >> "$_SIM_LOG"
-    sleep 0.03 &
-    PLAY_PID=$!
-}
-
-wait_audio() {
-    if [ -n "$PLAY_PID" ]; then
-        wait "$PLAY_PID" 2>/dev/null || true
-        PLAY_PID=""
-    fi
-}
-
-_SENTENCES=$(split_sentences "$TEXT")
-_FIRST=true
-while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
-    [ -z "$_SENTENCE" ] && continue
-    if ! run_elevenlabs_tts "$_SENTENCE"; then
-        if $_FIRST; then break; fi
-        break
-    fi
-    wait_audio
-    [ -n "$_PREV_TMP_FILE" ] && rm -f "$_PREV_TMP_FILE"
-    _FIRST=false
-    _PREV_TMP_FILE="$TMP_FILE"
-    play_audio
-done <<< "$_SENTENCES"
-wait_audio
-
-echo "DONE" >> "$_SIM_LOG"
-SIMEOF
-chmod +x "$_SIMDIR/sim_cloud.sh"
-
-rm -f "$_SIM_LOG"
-TEXT="Alpha. Beta. Gamma." bash "$_SIMDIR/sim_cloud.sh" "$_SIMDIR" 2>/dev/null
-
-check "sim-cloud: all 3 sentences played" \
-    "3" "$(grep -c '^PLAY:' "$_SIM_LOG" 2>/dev/null || true)"
-
-check "sim-cloud: sentence order correct" \
-    "PLAY:Alpha.|PLAY:Beta.|PLAY:Gamma." \
-    "$(grep '^PLAY:' "$_SIM_LOG" | tr '\n' '|' | sed 's/|$//')"
-
-check "sim-cloud: no file-missing errors" \
-    "0" "$(grep -c 'ERROR:' "$_SIM_LOG" 2>/dev/null || true)"
-
-rm -rf "$_SIMDIR"
-
-# ── 57b. Simulation: per-sentence billing and interruption ─────────
+# ── Simulation: per-sentence generation and interruption ─────────
 #
-# Both the cloud (ElevenLabs) and local (Kokoro) pipelines generate one
-# sentence at a time with one-sentence lookahead.  This means:
-#   - Each API call / Kokoro generation handles a single sentence
-#   - Interrupting stops further generation (saves credits / GPU time)
-#   - At most played + 1 generations occur (the pre-fetched lookahead)
-#
-# The simulation uses separate traps matching speak.sh:
-#   trap cleanup EXIT          — cleanup on any exit
-#   trap 'exit 143' TERM      — SIGTERM causes immediate exit (cleanup via EXIT)
-#   trap 'exit 130' INT       — SIGINT  causes immediate exit
+# The local (Kokoro) pipeline generates one sentence at a time with
+# one-sentence lookahead.  Interrupting stops further generation (GPU time),
+# and at most played + 1 generations occur.
 
-section "Simulation: per-sentence billing and interruption"
+section "Simulation: per-sentence generation and interruption"
 
-# ── Helper: create a pipeline simulation script ──
-# Usage: _make_pipeline_sim <path> <backend> <play_sleep>
-#   backend: "cloud" or "local"
-#   play_sleep: seconds for simulated playback (e.g. "0.1" or "0.3")
-_make_pipeline_sim() {
-    local path="$1" backend="$2" play_sleep="$3"
+_make_local_sim() {
+    local path="$1" play_sleep="$2"
     cat > "$path" << SIMEOF
 #!/bin/bash
 _SIMDIR="\$1"
@@ -3368,57 +3022,31 @@ wait_audio() {
 }
 
 _SENTENCES=\$(split_sentences "\$TEXT")
-SIMEOF
-
-    if [ "$backend" = "cloud" ]; then
-        cat >> "$path" << 'SIMEOF2'
+_SAVED_TEXT="\$TEXT"
 _FIRST=true
-while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
-    [ -z "$_SENTENCE" ] && continue
-    if ! run_tts "$_SENTENCE"; then
-        if $_FIRST; then break; fi
-        break
-    fi
-    wait_audio
-    [ -n "$_PREV_TMP_FILE" ] && rm -f "$_PREV_TMP_FILE"
-    _FIRST=false
-    _PREV_TMP_FILE="$TMP_FILE"
-    play_audio
-done <<< "$_SENTENCES"
-wait_audio
-echo "DONE" >> "$_SIM_LOG"
-SIMEOF2
-    else
-        cat >> "$path" << 'SIMEOF3'
-_SAVED_TEXT="$TEXT"
-_FIRST=true
-while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
-    [ -z "$_SENTENCE" ] && continue
-    TEXT="$_SENTENCE"
-    run_tts "$_SENTENCE"
-    _ok=$?
-    if $_FIRST && [ $_ok -ne 0 ]; then exit 1; fi
-    if [ $_ok -eq 0 ]; then
+while IFS=\$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
+    [ -z "\$_SENTENCE" ] && continue
+    TEXT="\$_SENTENCE"
+    run_tts "\$_SENTENCE"
+    _ok=\$?
+    if \$_FIRST && [ \$_ok -ne 0 ]; then exit 1; fi
+    if [ \$_ok -eq 0 ]; then
         wait_audio
-        [ -n "$_PREV_TMP_FILE" ] && rm -f "$_PREV_TMP_FILE"
-        [ -n "$_PREV_TMP_DIR" ] && rm -rf "$_PREV_TMP_DIR"
+        [ -n "\$_PREV_TMP_FILE" ] && rm -f "\$_PREV_TMP_FILE"
+        [ -n "\$_PREV_TMP_DIR" ] && rm -rf "\$_PREV_TMP_DIR"
         _FIRST=false
-        _PREV_TMP_FILE="$TMP_FILE"
-        _PREV_TMP_DIR="$TMP_DIR"
+        _PREV_TMP_FILE="\$TMP_FILE"
+        _PREV_TMP_DIR="\$TMP_DIR"
         play_audio
     fi
-done <<< "$_SENTENCES"
+done <<< "\$_SENTENCES"
 wait_audio
-TEXT="$_SAVED_TEXT"
-echo "DONE" >> "$_SIM_LOG"
-SIMEOF3
-    fi
+TEXT="\$_SAVED_TEXT"
+echo "DONE" >> "\$_SIM_LOG"
+SIMEOF
     chmod +x "$path"
 }
 
-# ── Helper: run interrupt test ──
-# Usage: _run_interrupt_test <sim_path> <simdir> <text> <wait_for_plays>
-# Returns: sets _GEN_COUNT and _PLAY_COUNT
 _run_interrupt_test() {
     local sim_path="$1" simdir="$2" text="$3" wait_for="$4"
     rm -f "$simdir/play.log" "$simdir/gen.log"
@@ -3436,47 +3064,8 @@ _run_interrupt_test() {
 }
 
 _SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
-
-# ── Cloud (ElevenLabs): per-sentence API calls ──
-
-_make_pipeline_sim "$_SIMDIR/sim_cloud.sh" "cloud" "0.1"
-_make_pipeline_sim "$_SIMDIR/sim_cloud_slow.sh" "cloud" "0.5"
-
-# Full run: each sentence gets its own API call
-rm -f "$_SIMDIR/play.log" "$_SIMDIR/gen.log"
-TEXT="One. Two. Three. Four. Five." bash "$_SIMDIR/sim_cloud.sh" "$_SIMDIR" 2>/dev/null
-
-check "cloud-billing: 5 API calls for 5 sentences" \
-    "5" "$(grep -c '^GEN:' "$_SIMDIR/gen.log" 2>/dev/null || echo 0)"
-
-check "cloud-billing: each call sends one sentence" \
-    "GEN:One.|GEN:Two.|GEN:Three.|GEN:Four.|GEN:Five." \
-    "$(cat "$_SIMDIR/gen.log" | tr '\n' '|' | sed 's/|$//')"
-
-check "cloud-billing: all 5 played" \
-    "5" "$(grep -c '^PLAY:' "$_SIMDIR/play.log" 2>/dev/null || echo 0)"
-
-# Single sentence: no splitting overhead
-rm -f "$_SIMDIR/play.log" "$_SIMDIR/gen.log"
-TEXT="Just one sentence." bash "$_SIMDIR/sim_cloud.sh" "$_SIMDIR" 2>/dev/null
-
-check "cloud-billing: single sentence = 1 API call" \
-    "1" "$(grep -c '^GEN:' "$_SIMDIR/gen.log" 2>/dev/null || echo 0)"
-
-# Interrupted: kill after 2 plays of 10 sentences → credits saved
-_run_interrupt_test "$_SIMDIR/sim_cloud_slow.sh" "$_SIMDIR" \
-    "S1. S2. S3. S4. S5. S6. S7. S8. S9. S10." 2
-
-check "cloud-interrupt: credits saved (< 10 API calls)" \
-    "yes" "$([ "$_GEN_COUNT" -lt 10 ] && echo "yes" || echo "no")"
-
-check "cloud-interrupt: API calls <= played + 1 (lookahead)" \
-    "yes" "$([ "$_GEN_COUNT" -le $((_PLAY_COUNT + 1)) ] && echo "yes" || echo "no")"
-
-# ── Local (Kokoro): per-sentence generation ──
-
-_make_pipeline_sim "$_SIMDIR/sim_local.sh" "local" "0.1"
-_make_pipeline_sim "$_SIMDIR/sim_local_slow.sh" "local" "0.5"
+_make_local_sim "$_SIMDIR/sim_local.sh" "0.1"
+_make_local_sim "$_SIMDIR/sim_local_slow.sh" "0.5"
 
 # Full run
 rm -f "$_SIMDIR/play.log" "$_SIMDIR/gen.log"
@@ -3509,11 +3098,9 @@ check "local-interrupt: skipped generations (< 10)" \
 check "local-interrupt: generations <= played + 1 (lookahead)" \
     "yes" "$([ "$_GEN_COUNT" -le $((_PLAY_COUNT + 1)) ] && echo "yes" || echo "no")"
 
-# ── Pipeline overlap: next sentence pre-generated during playback ──
-# With slow playback (0.5s) and fast gen (10ms), the pipeline should
-# have the next sentence ready before the current one finishes.
+# Pipeline overlap: next sentence pre-generated during playback
 rm -f "$_SIMDIR/play.log" "$_SIMDIR/gen.log"
-TEXT="A. B. C." bash "$_SIMDIR/sim_cloud_slow.sh" "$_SIMDIR" 2>/dev/null
+TEXT="A. B. C." bash "$_SIMDIR/sim_local_slow.sh" "$_SIMDIR" 2>/dev/null
 
 check "pipeline-overlap: all 3 sentences played" \
     "3" "$(grep -c '^PLAY:' "$_SIMDIR/play.log" 2>/dev/null || echo 0)"
@@ -3522,7 +3109,8 @@ check "pipeline-overlap: completed successfully" \
     "yes" "$(grep -q '^DONE' "$_SIMDIR/play.log" && echo "yes" || echo "no")"
 
 rm -rf "$_SIMDIR"
-unset -f _make_pipeline_sim _run_interrupt_test
+unset -f _make_local_sim _run_interrupt_test
+
 
 # ── 57c. Regression: combined trap pattern continues after SIGTERM ──
 #
@@ -3625,7 +3213,6 @@ _SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
     PID_FILE="$_SIMDIR/tts.pid"
     STATUS_FILE="$_SIMDIR/status"
     PLAY_PID=""
-    _CURL_PID=""
     _DAEMON_PID=""
 
     touch "$TMP_FILE" "$_PREV_TMP_FILE"
@@ -3635,7 +3222,6 @@ _SIMDIR=$(mktemp -d "${TMPDIR:-/tmp}/quoth_sim_XXXXXXXXXX")
     # Define cleanup matching speak.sh
     cleanup() {
         set +e
-        [ -n "$_CURL_PID" ] && kill "$_CURL_PID" 2>/dev/null
         [ -n "$_DAEMON_PID" ] && { pkill -P "$_DAEMON_PID" 2>/dev/null; kill "$_DAEMON_PID" 2>/dev/null; }
         [ -n "$PLAY_PID" ] && kill "$PLAY_PID" 2>/dev/null
         rm -f "$TMP_FILE" "$_PREV_TMP_FILE" "${TMP_FILE}.code"
@@ -3658,8 +3244,7 @@ check "double cleanup: no errors on stderr" \
     "0" "$(wc -l < "$_SIMDIR/stderr" 2>/dev/null | tr -d ' ')"
 
 rm -rf "$_SIMDIR"
-
-# ── 57e. Regression: STATUS_FILE offset values for multi-sentence ──
+# ── Regression: STATUS_FILE sentence offsets ──
 #
 # The respeak position bug: without correct offsets in STATUS_FILE,
 # Swift maps progress through current sentence to the full text length.
@@ -3670,32 +3255,33 @@ section "Regression: STATUS_FILE sentence offsets"
 
 _STUBS=$(mktemp -d)
 _TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-cat > "$_STUBS/afinfo" << 'STUB'
+printf '#!/bin/bash\necho "estimated duration: 2.000000 sec"\n' > "$_STUBS/afinfo"
+cat > "$_STUBS/python3" << 'PYSTUB'
 #!/bin/bash
-echo "estimated duration: 2.000000 sec"
-STUB
-cat > "$_STUBS/curl" << 'STUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    if [ "$prev" = "-o" ]; then printf "fakeaudio" > "$a"; fi
-    prev="$a"
+_oneshot=false; _out=""; _prev=""
+for arg in "$@"; do
+    [ "$arg" = "--oneshot" ] && _oneshot=true
+    [ "$_prev" = "--out" ] && _out="$arg"
+    _prev="$arg"
 done
-printf "200"
-STUB
-printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
+if $_oneshot; then
+    printf "RIFF" > "${_out:-quoth.wav}"
+    exit 0
+fi
+for arg in "$@"; do
+    case "$arg" in *tts_server.py) exit 1;; esac
+done
+/usr/bin/python3 "$@"
+PYSTUB
 chmod +x "$_STUBS"/*
 
 # 3 sentences: "Alpha. Beta. Gamma." → offsets 0, 7, 13
 echo "Alpha. Beta. Gamma." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
-# STATUS_FILE should contain the LAST sentence's offset and length.
-# "Gamma." starts at offset 13, length 6.
 _STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/quoth_status" 2>/dev/null)
 _STATUS_LEN=$(sed -n '4p' "$_TESTTMP/quoth_status" 2>/dev/null)
 
@@ -3705,60 +3291,11 @@ check "STATUS_FILE offset is last sentence (13, not 0)" \
 check "STATUS_FILE length is last sentence (6)" \
     "6" "$_STATUS_LEN"
 
-# Verify offset is NOT 0 (which would indicate the old bug where offsets
-# were not passed through the pipeline)
 check "STATUS_FILE offset is not zero (regression guard)" \
     "yes" "$([ "${_STATUS_OFFSET:-0}" -gt 0 ] 2>/dev/null && echo "yes" || echo "no")"
 
 rm -rf "$_STUBS" "$_TESTTMP"
 
-# Repeat for local backend: verify offsets work in the local pipeline too
-_STUBS=$(mktemp -d)
-_TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-cat > "$_STUBS/afinfo" << 'STUB'
-#!/bin/bash
-echo "estimated duration: 2.000000 sec"
-STUB
-cat > "$_STUBS/python3" << 'PYSTUB'
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "$@"; do
-    [ "$arg" = "--oneshot" ] && _oneshot=true
-    [ "$_prev" = "--out" ] && _out="$arg"
-    _prev="$arg"
-done
-if $_oneshot; then
-        printf "RIFF" > "${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "$@"; do
-    case "$arg" in *tts_server.py) exit 1;; esac
-done
-# Pass through to real python3 for split_sentences, normalize_text etc.
-/usr/bin/python3 "$@"
-PYSTUB
-chmod +x "$_STUBS"/*
-
-echo "Alpha. Beta. Gamma." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
-    bash "$SPEAK_SH" >/dev/null 2>&1 || true
-
-_STATUS_OFFSET=$(sed -n '3p' "$_TESTTMP/quoth_status" 2>/dev/null)
-_STATUS_LEN=$(sed -n '4p' "$_TESTTMP/quoth_status" 2>/dev/null)
-
-check "local: STATUS_FILE offset is last sentence (13)" \
-    "13" "$_STATUS_OFFSET"
-
-check "local: STATUS_FILE length is last sentence (6)" \
-    "6" "$_STATUS_LEN"
-
-rm -rf "$_STUBS" "$_TESTTMP"
 
 # ── 58. Simulation: toggle kills process and cleans up ────────────
 
@@ -3916,82 +3453,7 @@ check "sim-overlap: PID file contains C's PID" \
 
 rm -rf "$_SIMDIR"
 
-# ── 60. 429 + install-local fallback exits 0 on success ──────────
 
-section "429 + install-local fallback exit code"
-
-# When ElevenLabs returns 429, user installs local TTS, and local TTS
-# succeeds, speak.sh should exit 0 (not fall through to exit 1).
-_STUBS=$(mktemp -d)
-_LOG="$_STUBS/osascript.log"
-
-# security: return fake API key
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
-# afplay: no-op
-printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
-# afinfo: fake duration
-cat > "$_STUBS/afinfo" << 'STUB'
-#!/bin/bash
-echo "estimated duration: 1.000000 sec"
-STUB
-# uname: return arm64 (required for install-local offer)
-printf '#!/bin/bash\necho "arm64"\n' > "$_STUBS/uname"
-
-# osascript: return "Install Local TTS" for the quota dialog
-cat > "$_STUBS/osascript" << STUB
-#!/bin/bash
-case "\$*" in *"volume settings"*) echo "false"; exit 0;; esac
-echo "\$*" >> "$_LOG"
-echo "Install Local TTS"
-STUB
-
-# curl: return 429
-cat > "$_STUBS/curl" << 'CURLSTUB'
-#!/bin/bash
-prev=""
-for a in "$@"; do
-    [ "$prev" = "-o" ] && printf '{"detail":"quota_exceeded"}' > "$a"
-    prev="$a"
-done
-printf "429"
-CURLSTUB
-
-# bash stub: intercept install-local.sh call and succeed
-cat > "$_STUBS/bash" << STUB
-#!/bin/bash
-case "\$1" in
-    *install-local*) exit 0 ;;  # simulate successful install
-    *) /bin/bash "\$@" ;;
-esac
-STUB
-
-# python3: handle mlx_audio (local TTS succeeds), block daemon, pass through json
-cat > "$_STUBS/python3" << STUB
-#!/bin/bash
-# Local TTS runs through tts_server.py --oneshot (patched Kokoro), so fake
-# THAT, not `python -m mlx_audio.tts.generate`.
-_oneshot=false; _out=""; _prev=""
-for arg in "\$@"; do
-    [ "\$arg" = "--oneshot" ] && _oneshot=true
-    [ "\$_prev" = "--out" ] && _out="\$arg"
-    _prev="\$arg"
-done
-if \$_oneshot; then
-        printf "RIFF" > "\${_out:-quoth.wav}"
-        exit 0
-    fi
-# Daemon start (no --oneshot): fail so speak.sh falls back to one-shot.
-for arg in "\$@"; do
-    case "\$arg" in *tts_server.py) exit 1;; esac
-done
-/usr/bin/python3 "\$@"
-STUB
-chmod +x "$_STUBS"/*
-
-check_exit "429 + install-local + local TTS succeeds → exits 0" 0 \
-    bash -c 'echo "hello" | env PATH="'"$_STUBS"':$PATH" VENV_PYTHON="'"$_STUBS"'/python3" TTS_BACKEND=elevenlabs TTS_BACKENDS_INSTALLED=elevenlabs QUOTH_NO_QUEUE_PLAYER=1 bash "'"$SPEAK_SH"'"'
-
-rm -rf "$_STUBS"
 
 # ── 52. Empty text check performance ─────────────────────────────
 
@@ -4043,7 +3505,7 @@ done
 
 _T0=$(date +%s)
 printf '%s' "$_BIGTEXT" | env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" \
-    TMPDIR="$_TESTTMP" TTS_BACKEND=local LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
+    TMPDIR="$_TESTTMP" LOCAL_VOICE=af_heart QUOTH_NO_QUEUE_PLAYER=1 \
     timeout 5 /bin/bash "$SPEAK_SH" >/dev/null 2>&1 || true
 _T1=$(date +%s)
 _ELAPSED=$(( ${_T1:-0} - ${_T0:-0} ))
@@ -4052,36 +3514,39 @@ check "large text (6KB) piped: completes within 5s (was 25s)" \
     "yes" "$([ "$_ELAPSED" -le 5 ] && echo "yes" || echo "no ($_ELAPSED s)")"
 
 rm -rf "$_STUBS" "$_TESTTMP"
-
-# ── 53. STATUS_FILE fractional epoch ─────────────────────────────
+# ── STATUS_FILE fractional epoch ─────────────────────────────────
 
 section "STATUS_FILE fractional epoch"
 
-# STATUS_FILE epoch must be fractional (from _BASE_EPOCH which is set with perl Time::HiRes)
 check "speak.sh: _BASE_EPOCH set with perl Time::HiRes" \
     "yes" "$(grep -q '_BASE_EPOCH=.*perl.*Time::HiRes' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# Functional: STATUS_FILE first line has decimal point
 _STUBS=$(mktemp -d)
 _TESTTMP=$(mktemp -d)
-printf '#!/bin/bash\necho "fake-key"\n' > "$_STUBS/security"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/osascript"
 printf '#!/bin/bash\nexit 0\n' > "$_STUBS/afplay"
 printf '#!/bin/bash\necho "estimated duration: 5.000000 sec"\n' > "$_STUBS/afinfo"
-cat > "$_STUBS/curl" << 'STUB'
+cat > "$_STUBS/python3" << 'PYSTUB'
 #!/bin/bash
-prev=""
-for a in "$@"; do
-    if [ "$prev" = "-o" ]; then printf "fakeaudio" > "$a"; fi
-    prev="$a"
+_oneshot=false; _out=""; _prev=""
+for arg in "$@"; do
+    [ "$arg" = "--oneshot" ] && _oneshot=true
+    [ "$_prev" = "--out" ] && _out="$arg"
+    _prev="$arg"
 done
-printf "200"
-STUB
-printf '#!/bin/bash\n/usr/bin/python3 "$@"\n' > "$_STUBS/python3"
+if $_oneshot; then
+    printf "RIFF" > "${_out:-quoth.wav}"
+    exit 0
+fi
+for arg in "$@"; do
+    case "$arg" in *tts_server.py) exit 1;; esac
+done
+/usr/bin/python3 "$@"
+PYSTUB
 chmod +x "$_STUBS"/*
 
 echo "Hello world." | \
-    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" TTS_BACKEND=auto QUOTH_NO_QUEUE_PLAYER=1 \
+    env PATH="$_STUBS:$PATH" VENV_PYTHON="$_STUBS/python3" TMPDIR="$_TESTTMP" QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 \
     bash "$SPEAK_SH" >/dev/null 2>&1 || true
 
 _STATUS_EPOCH=$(head -1 "$_TESTTMP/quoth_status" 2>/dev/null || echo "0")
@@ -4089,6 +3554,7 @@ check "STATUS_FILE epoch has fractional part" \
     "yes" "$(echo "$_STATUS_EPOCH" | grep -q '\.' && echo "yes" || echo "no (got: $_STATUS_EPOCH)")"
 
 rm -rf "$_STUBS" "$_TESTTMP"
+
 
 # ── 54. Respeak: ratio > 0.95 must check end of text ────────────
 
@@ -4132,9 +3598,9 @@ section "Bash JSON encoding (no Python fork per sentence)"
 check "speak.sh: json_encode function defined" \
     "yes" "$(grep -q '^json_encode()' "$SPEAK_SH" && echo "yes" || echo "no")"
 
-# run_elevenlabs_tts must NOT fork python3 for JSON encoding
-check "speak.sh: run_elevenlabs_tts uses json_encode (no python3 -c json)" \
-    "0" "$(sed -n '/^run_elevenlabs_tts() *{/,/^[a-z_]*() *{/p' "$SPEAK_SH" | grep -c 'python3 -c.*json' || true)"
+# speak.sh has no cloud TTS path left
+check "speak.sh: no run_elevenlabs_tts (no cloud JSON path)" \
+    "no" "$(grep -q 'run_elevenlabs_tts' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # json_encode must handle quotes, backslashes, newlines, tabs
 # Source the function from speak.sh (it's pure bash, safe to source this snippet)
@@ -4444,42 +3910,16 @@ check "speak.sh: skips mute check when QUOTH_MUTE_CHECKED=1" \
     "yes" "$(grep -q 'QUOTH_MUTE_CHECKED' "$SPEAK_SH" && echo "yes" || echo "no")"
 
 # Cmd+V paste support: dialogs with text fields must use .regular activation policy
-check "Quoth.swift: API key dialog enables paste (regular activation)" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
-
-check "Quoth.swift: custom voice dialog enables paste (regular activation)" \
-    "yes" "$(awk '/func addCustomVoice/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'setActivationPolicy(.regular)' && echo "yes" || echo "no")"
 check "Quoth.swift: EditableTextField enables cmd-V in dialogs" "yes" \
     "$(grep -q 'final class EditableTextField' "$SCRIPT_DIR/Quoth.swift" && grep -q 'NSText.paste' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
-check "Quoth.swift: named custom voices (add/remove + JSON)" "yes" \
-    "$(grep -q 'struct CustomVoice' "$SCRIPT_DIR/Quoth.swift" && grep -q 'func removeCustomVoice' "$SCRIPT_DIR/Quoth.swift" && grep -q 'custom_voices.json' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
 check "speak.sh: forces UTF-8 LC_CTYPE for non-ASCII pbpaste" "yes" \
     "$(grep -q 'LC_CTYPE=\"\${LC_CTYPE:-UTF-8}\"' "$SPEAK_SH" && echo yes || echo no)"
-
-check "Quoth.swift: dialogs restore accessory policy via defer" \
-    "yes" "$(grep -c 'defer.*setActivationPolicy(.accessory)' "$SCRIPT_DIR/Quoth.swift" | awk '{print ($1 >= 2) ? "yes" : "no"}')"
-
-# API key validation
-check "Quoth.swift: validateAPIKey function exists" \
-    "yes" "$(grep -q 'func validateAPIKey' "$SCRIPT_DIR/Quoth.swift" && echo "yes" || echo "no")"
-
-check "Quoth.swift: validates key via /v1/user/subscription" \
-    "yes" "$(awk '/func validateAPIKey/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'v1/user/subscription' && echo "yes" || echo "no")"
-
-check "Quoth.swift: showAPIKeyDialog calls validateAPIKey" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'validateAPIKey' && echo "yes" || echo "no")"
-
-check "Quoth.swift: showAPIKeyDialog loops on validation failure" \
-    "yes" "$(awk '/func showAPIKeyDialog/,/^    }/' "$SCRIPT_DIR/Quoth.swift" | grep -q 'while true' && echo "yes" || echo "no")"
-
-check "install.command: validate_api_key function exists" \
-    "yes" "$(grep -q '^validate_api_key()' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
-
-check "install.command: validates via /v1/user/subscription" \
-    "yes" "$(grep -q 'v1/user/subscription' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
-
-check "install.command: prompt_api_key loops on failure" \
-    "yes" "$(grep -q 'while true' "$SCRIPT_DIR/install.command" && echo "yes" || echo "no")"
+check "Quoth.swift: dialogs restore accessory policy via defer" "yes" \
+    "$(grep -q 'defer { NSApp.setActivationPolicy(.accessory) }' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
+check "Quoth.swift: no API key validation dialog" \
+    "no" "$(grep -q 'validateAPIKey\|showAPIKeyDialog\|v1/user/subscription' "$SCRIPT_DIR/Quoth.swift" && echo yes || echo no)"
+check "install.command: no validate_api_key / prompt_api_key" \
+    "no" "$(grep -q 'validate_api_key\|prompt_api_key\|v1/user/subscription' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 
 # ── Audio queue player ────────────────────────────────────────────
 
@@ -6840,72 +6280,70 @@ else
     check "backend: normalize_text function not found" "yes" "no"
 fi
 
-# ── LLM cleanup pass ─────────────────────────────────────────────
-section "llm cleanup"
+# ── TTS AI cleanup removed ───────────────────────────────────────
 
-LLM_CLEAN_PY="$SCRIPT_DIR/llm_clean.py"
-LLM_SERVER_PY="$SCRIPT_DIR/llm_server.py"
-INSTALL_CMD="$SCRIPT_DIR/install.command"
-INSTALL_LOCAL="$SCRIPT_DIR/install-local.sh"
+section "TTS AI cleanup removed"
 
-# Files present and valid Python (mlx imports are lazy, so compile needs no mlx).
-check "llm: llm_clean.py exists" "yes" "$([ -f "$LLM_CLEAN_PY" ] && echo yes || echo no)"
-check "llm: llm_server.py exists" "yes" "$([ -f "$LLM_SERVER_PY" ] && echo yes || echo no)"
-check "llm: llm_clean.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$LLM_CLEAN_PY" 2>/dev/null; echo $?)"
-check "llm: llm_server.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$LLM_SERVER_PY" 2>/dev/null; echo $?)"
+# Quoth.swift: no TTS LLM config/lifecycle/menu wiring
+for _sym in LLM_CLEANUP LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL \
+            llmCleanup llmBackend llmDaemonProcess startLLMDaemon stopLLMDaemon \
+            updateLLMDaemon needsLLMDaemon llmServerPath toggleLLMCleanup \
+            llm_clean.py llm_server.py; do
+    if grep -q "$_sym" "$SETTINGS_SWIFT"; then _found="yes"; else _found="no"; fi
+    check "Swift: no $_sym (TTS AI cleanup removed)" "no" "$_found"
+done
+check "Swift: no TTS AI Cleanup menu title" \
+    "no" "$(grep -q 'title:  "AI Cleanup"\|title: "AI Cleanup"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: Dictation AI Cleanup remains" \
+    "yes" "$(grep -q 'Dictation AI Cleanup' "$SETTINGS_SWIFT" && grep -q 'toggleSTTLLMCleanup' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: STT_AI_CLEANUP config remains" \
+    "yes" "$(grep -q 'case "STT_AI_CLEANUP"' "$SETTINGS_SWIFT" && grep -q 'STT_AI_CLEANUP=' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: STT_CLEANUP_MODEL config remains" \
+    "yes" "$(grep -q 'STT_CLEANUP_MODEL' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: stt_server llm_clean command wiring remains" \
+    "yes" "$(grep -q '"cmd": "llm_clean"' "$SETTINGS_SWIFT" && echo yes || echo no)"
 
-# Default model is the benchmarked faithful non-thinking one.
-check "llm: default model is gemma-3-4b-qat" "yes" \
-    "$(grep -q 'DEFAULT_MODEL = "mlx-community/gemma-3-4b-it-qat-4bit"' "$LLM_CLEAN_PY" && echo yes || echo no)"
+# speak.sh: no TTS LLM block
+for _sym in LLM_CLEANUP LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL \
+            LLM_SOCK LLM_LOG llm_clean_text llm_daemon_request start_llm_daemon \
+            llm_clean.py llm_server.py _ENV_LLM; do
+    if grep -q "$_sym" "$SPEAK_SH"; then _found="yes"; else _found="no"; fi
+    check "speak.sh: no $_sym (TTS AI cleanup removed)" "no" "$_found"
+done
 
-# Empty / whitespace input passes through WITHOUT loading a model.
-check "llm: empty input passthrough" "" "$(printf '' | "$VENV_PYTHON" "$LLM_CLEAN_PY" 2>/dev/null)"
-check "llm: whitespace passthrough" "   " "$(printf '   ' | "$VENV_PYTHON" "$LLM_CLEAN_PY" 2>/dev/null)"
+# install-local.sh: no TTS LLM config; still installs mlx-lm + optional STT cleanup prefetch
+check "install-local.sh: no LLM_CLEANUP config default" \
+    "no" "$(grep -qE '^LLM_CLEANUP=' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh: no LLM_BACKEND config default" \
+    "no" "$(grep -qE '^LLM_BACKEND=' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh: no LLM_CLEANUP/LLM_BACKEND config values" \
+    "no" "$(grep -q 'LLM_CLEANUP="off"\|LLM_BACKEND="local"' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh: still installs mlx-lm" \
+    "yes" "$(grep -q 'install mlx-lm' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh: no OLLAMA_HOST/OLLAMA_MODEL wiring" \
+    "no" "$(grep -v 'TTS_BACKEND=\*' "$SCRIPT_DIR/install-local.sh" | grep -q 'OLLAMA_HOST\|OLLAMA_MODEL' && echo yes || echo no)"
+check "install-local.sh: no llm_clean.py/llm_server.py reference" \
+    "no" "$(grep -q 'llm_clean\.py\|llm_server\.py' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
 
-# Sanity guard: reject empty / summarized / refusal; accept a faithful rewrite.
-check "llm: sanity rejects empty" "False" \
-    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("hello world",""))')"
-check "llm: sanity rejects summarized" "False" \
-    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("a"*100,"ok"))')"
-check "llm: sanity rejects refusal" "False" \
-    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("Tell me about cats, dogs, and birds.","I cannot help with that request."))')"
-check "llm: sanity accepts faithful rewrite" "True" \
-    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L.sanity_ok("The dose was 5 mg.","The dose was five milligrams."))')"
-check "llm: strips think block" "Hello." \
-    "$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" -c 'import llm_clean as L; print(L._strip_wrapping("<think>reasoning</think>Hello."))')"
+# install.command: no llm copies/config wiring
+check "install.command: does not copy llm_clean.py" \
+    "no" "$(grep -q 'cp -f.*llm_clean\.py' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install.command: does not copy llm_server.py" \
+    "no" "$(grep -q 'cp -f.*llm_server\.py' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install.command: no LLM_CLEANUP/LLM_BACKEND default values" \
+    "no" "$(grep -q 'LLM_CLEANUP="off"\|LLM_BACKEND="local"' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install.command: no llm_server daemon wiring" \
+    "no" "$(grep -q 'llm_server\.py\|llm_clean\.py' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 
-# speak.sh wiring: function defined, called after normalize, default off.
-check "llm: speak.sh defines llm_clean_text" "yes" \
-    "$(grep -q '^llm_clean_text() {' "$SPEAK_SH" && echo yes || echo no)"
-check "llm: speak.sh calls llm_clean_text after normalize" "yes" \
-    "$(_n=$(grep -n 'TEXT=$(normalize_text' "$SPEAK_SH" | head -1 | cut -d: -f1); \
-        _l=$(grep -n 'TEXT=$(llm_clean_text' "$SPEAK_SH" | head -1 | cut -d: -f1); \
-        { [ -n "$_n" ] && [ -n "$_l" ] && [ "$_l" -gt "$_n" ] && echo yes; } || echo no)"
-check "llm: speak.sh defaults LLM_CLEANUP off" "yes" \
-    "$(grep -q 'LLM_CLEANUP="${_ENV_LLM_CLEANUP:-${LLM_CLEANUP:-off}}"' "$SPEAK_SH" && echo yes || echo no)"
-
-# Disabled and no-venv both pass the text straight through (extract the real fn).
-_LLMLIB=$(mktemp "${TMPDIR:-/tmp}/quoth_llmfn_XXXXXXXXXX")
-sed -n '/^llm_clean_text() {/,/^}/p' "$SPEAK_SH" > "$_LLMLIB"
-check "llm: disabled → passthrough" "Hello [12] world." \
-    "$(VENV_PYTHON=/nonexistent LLM_CLEANUP=off bash -c 'source "$1"; llm_clean_text "Hello [12] world."' _ "$_LLMLIB")"
-check "llm: enabled but no venv → passthrough" "Keep this text." \
-    "$(VENV_PYTHON=/nonexistent LLM_CLEANUP=on LLM_BACKEND=local bash -c 'source "$1"; llm_clean_text "Keep this text."' _ "$_LLMLIB")"
-rm -f "$_LLMLIB"
-
-# Swift settings: load + save the keys, has the toggle and managed daemon.
-check "llm: Swift loads LLM_CLEANUP" "yes" "$(grep -q 'case "LLM_CLEANUP"' "$SETTINGS_SWIFT" && echo yes || echo no)"
-check "llm: Swift saves LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANUP=' "$SETTINGS_SWIFT" && echo yes || echo no)"
-check "llm: Swift has toggleLLMCleanup" "yes" "$(grep -q 'func toggleLLMCleanup' "$SETTINGS_SWIFT" && echo yes || echo no)"
-check "llm: Swift manages llm_server daemon" "yes" "$(grep -q 'llmServerPath' "$SETTINGS_SWIFT" && echo yes || echo no)"
-
-# Installer deploys the new scripts and installs mlx-lm; python capped < 3.13.
-check "llm: install.command deploys llm_clean.py" "yes" "$(grep -q 'llm_clean.py" "\$INSTALL_DIR/llm_clean.py"' "$INSTALL_CMD" && echo yes || echo no)"
-check "llm: install.command deploys llm_server.py" "yes" "$(grep -q 'llm_server.py" "\$INSTALL_DIR/llm_server.py"' "$INSTALL_CMD" && echo yes || echo no)"
-check "llm: install.command config has LLM_CLEANUP" "yes" "$(grep -q 'LLM_CLEANUP="off"' "$INSTALL_CMD" && echo yes || echo no)"
-check "llm: install-local.sh installs mlx-lm" "yes" "$(grep -q 'install mlx-lm' "$INSTALL_LOCAL" && echo yes || echo no)"
-check "llm: install-local.sh caps python below 3.13" "yes" "$(grep -q 'sys.version_info\[:2\] < (3,13)' "$INSTALL_LOCAL" && echo yes || echo no)"
-check "llm: install-local.sh pre-downloads the model" "yes" "$(grep -q 'AI cleanup model' "$INSTALL_LOCAL" && grep -q 'snapshot_download' "$INSTALL_LOCAL" && echo yes || echo no)"
+# build-dmg.sh / uninstall.command: no llm file wiring
+check "build-dmg.sh: does not bundle llm_clean.py/llm_server.py" \
+    "no" "$(grep -q 'llm_clean\.py\|llm_server\.py' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "build-dmg.sh: still bundles stt_server.py/stt_clean.py" \
+    "yes" "$(grep -q 'stt_server\.py' "$SCRIPT_DIR/build-dmg.sh" && grep -q 'stt_clean\.py' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "uninstall.command: does not remove llm_clean.py/llm_server.py" \
+    "no" "$(grep -q 'llm_clean\.py\|llm_server\.py' "$SCRIPT_DIR/uninstall.command" && echo yes || echo no)"
+check "uninstall.command: still removes stt_server.py/stt_clean.py" \
+    "yes" "$(grep -q 'rm -f.*stt_server\.py' "$SCRIPT_DIR/uninstall.command" && grep -q 'rm -f.*stt_clean\.py' "$SCRIPT_DIR/uninstall.command" && echo yes || echo no)"
 
 # ── Hotkey + UI fixes ────────────────────────────────────────────
 section "hotkey and ui"
@@ -6922,12 +6360,14 @@ check "dist: build-dmg.sh builds a signed DMG" "yes" \
     "$(grep -q 'hdiutil create' "$SCRIPT_DIR/build-dmg.sh" && grep -q 'codesign' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
 check "dist: app self-deploys bundled scripts on first run" "yes" \
     "$(grep -q 'deployBundledScripts' "$SETTINGS_SWIFT" && echo yes || echo no)"
-check "dist: AI cleanup model prefetch is opt-in" "yes" \
-    "$(grep -q 'QUOTH_PREFETCH_LLM' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "dist: optional dictation cleanup model prefetch is opt-in" "yes" \
+    "$(grep -q 'QUOTH_PREFETCH_STT_CLEANUP' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
 check "install: resets Accessibility on (re)install" "yes" \
     "$(grep -q 'tccutil reset Accessibility com.quoth.app' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
-check "install: names the AI cleanup model download" "yes" \
-    "$(grep -q 'AI cleanup model' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install: mentions models download on demand" "yes" \
+    "$(grep -q 'download on demand' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+check "install: welcome/spin says ~350 MB local TTS (not ~3 GB)" "yes" \
+    "$(grep -q '~350 MB' "$SCRIPT_DIR/install.command" && ! grep -q '~3 GB' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: signs with a stable self-signed identity" "yes" \
     "$(grep -q 'add-trusted-cert' "$SCRIPT_DIR/install.command" && grep -q 'Quoth Code Signing' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
 check "install: Accessibility reset is conditional on cert creation" "yes" \
@@ -6947,9 +6387,9 @@ check "mixer: menu opens the mixer" "yes" \
     "$(grep -q 'Voice Mixer' "$SETTINGS_SWIFT" && grep -q 'openVoiceMixer' "$SETTINGS_SWIFT" && echo yes || echo no)"
 check "mixer: blend spec parse/summary helpers present" "yes" \
     "$(grep -q 'func parseBlendSpec' "$SETTINGS_SWIFT" && grep -q 'func blendSummary' "$SETTINGS_SWIFT" && echo yes || echo no)"
-check "mixer: preview drives local backend with cleanup off" "yes" \
-    "$(grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"TTS_BACKEND": "local"' \
-       && grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"LLM_CLEANUP": "off"' && echo yes || echo no)"
+check "mixer: preview drives local voice override" "yes" \
+    "$(grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"LOCAL_VOICE": spec' \
+       && grep -A6 'onPreview:' "$SETTINGS_SWIFT" | grep -q '"QUOTH_PREVIEW": "1"' && echo yes || echo no)"
 check "mixer: runSpeak accepts an env override" "yes" \
     "$(grep -q 'runSpeak(withText.*extraEnv' "$SETTINGS_SWIFT" && echo yes || echo no)"
 check "mixer: speak.sh honors a LOCAL_VOICE blend override" "yes" \
@@ -6957,8 +6397,333 @@ check "mixer: speak.sh honors a LOCAL_VOICE blend override" "yes" \
 check "mixer: preview keeps off the real resume state" "yes" \
     "$(grep -q 'QUOTH_PREVIEW' "$SCRIPT_DIR/speak.sh" && grep -q 'quoth_preview_text' "$SCRIPT_DIR/speak.sh" && echo yes || echo no)"
 
+# ── STT cleanup (stt_clean.py) ───────────────────────────────────
+
+section "stt_clean functional"
+
+STT_CLEAN_PY="$SCRIPT_DIR/stt_clean.py"
+
+check "stt_clean.py exists" "yes" "$([ -f "$STT_CLEAN_PY" ] && echo yes || echo no)"
+check "stt_clean.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$STT_CLEAN_PY" 2>/dev/null; echo $?)"
+check "stt_clean.py defines remove_fillers" "yes" "$(grep -q '^def remove_fillers' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py defines DICTATION_SYSTEM_PROMPT" "yes" "$(grep -q '^DICTATION_SYSTEM_PROMPT' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py defines sanity_ok_dictation" "yes" "$(grep -q '^def sanity_ok_dictation' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py defines clean_dictation" "yes" "$(grep -q '^def clean_dictation' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py default cleanup model gemma-3-12b-it-qat-4bit" "yes" \
+    "$(grep -qE '(DEFAULT_MODEL|DEFAULT_CLEANUP_MODEL|STT_CLEANUP_MODEL)[[:space:]]*=[[:space:]]*"mlx-community/gemma-3-12b-it-qat-4bit"' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py DICTATION_SYSTEM_PROMPT mentions <transcript>" "yes" "$(grep -q '<transcript>' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py DICTATION_SYSTEM_PROMPT mentions <vocab>" "yes" "$(grep -q '<vocab>' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py DICTATION_SYSTEM_PROMPT has sentence-capitalization rule" "yes" "$(grep -qi 'capitaliz' "$STT_CLEAN_PY" && echo yes || echo no)"
+check "stt_clean.py DICTATION_SYSTEM_PROMPT has Alex/Jordan correction example" "yes" \
+    "$(grep -q 'Alex' "$STT_CLEAN_PY" && grep -q 'Jordan' "$STT_CLEAN_PY" && echo yes || echo no)"
+
+_STT_DRIVER=$(mktemp "${TMPDIR:-/tmp}/quoth_stt_clean_XXXXXXXXXX")
+cat > "$_STT_DRIVER" << 'PYEOF'
+import re, sys
+try:
+    import stt_clean as S
+except Exception as e:
+    print("IMPORT_ERROR:" + type(e).__name__)
+    sys.exit(0)
+case = sys.argv[1]
+def ok(b): return "yes" if b else "no"
+try:
+    if case == "filler_heavy":
+        out = S.remove_fillers("Um, I think, uh, we should go.")
+        print(ok(not re.search(r"\bum\b", out, re.I) and not re.search(r"\buh\b", out, re.I)
+                 and "i think" in out.lower() and "we should go" in out.lower()))
+    elif case == "leading_capitalized":
+        out = S.remove_fillers("Um, hello there.")
+        print(ok(out == "Hello there."))
+    elif case == "stutter_repeated":
+        out = S.remove_fillers("the the cat sat on the mat")
+        print(ok(out == "the cat sat on the mat"))
+    elif case == "repeated_i":
+        out = S.remove_fillers("I I need to go.")
+        print(ok(out == "I need to go."))
+    elif case == "dash_stutter":
+        out = S.remove_fillers("I—I don't know.")
+        print(ok(not re.search(r"i\s*[—-]\s*i", out, re.I) and "don't know" in out.lower()))
+    elif case == "empty":
+        print(ok(S.remove_fillers("") == ""))
+    elif case == "whitespace":
+        print(ok(S.remove_fillers("   \n\t ").strip() == ""))
+    elif case == "clean_unchanged":
+        s = "The quick brown fox jumps over the lazy dog."
+        print(ok(S.remove_fillers(s) == s))
+    elif case == "numbers_negations":
+        out = S.remove_fillers("I have 3 apples and I don't want 5.")
+        print(ok("3" in out and "5" in out and re.search(r"don'?t|do not", out, re.I) and "apples" in out))
+    elif case == "idempotent":
+        x = "Um, the the cat, uh, sat down."
+        r1 = S.remove_fillers(x)
+        r2 = S.remove_fillers(r1)
+        print(ok(r1 == r2))
+    elif case == "sanity_accept_faithful":
+        print(str(S.sanity_ok_dictation("Um, the meeting is at three, uh, on Thursday.", "The meeting is at three on Thursday.")))
+    elif case == "sanity_accept_faithful2":
+        print(str(S.sanity_ok_dictation("Do not send 5 files to Jordan.", "Do not send 5 files to Jordan.")))
+    elif case == "sanity_reject_empty":
+        print(str(S.sanity_ok_dictation("The meeting is at three.", "")))
+    elif case == "sanity_reject_grown":
+        orig = "Hello world."
+        grown = "Hello world. " + ("This adds a lot of extra content that was never spoken. " * 20)
+        print(str(S.sanity_ok_dictation(orig, grown)))
+    elif case == "sanity_reject_refusal":
+        print(str(S.sanity_ok_dictation("Tell me about cats and dogs.", "I'm sorry, I can't help with that request.")))
+    elif case == "sanity_reject_duplicated":
+        print(str(S.sanity_ok_dictation("Send the report to Jordan.", "Send the report to Jordan. Send the report to Jordan.")))
+    elif case == "sanity_reject_dropped_number":
+        print(str(S.sanity_ok_dictation("The budget is 24000 dollars.", "The budget is dollars.")))
+    elif case == "sanity_reject_dropped_negation":
+        print(str(S.sanity_ok_dictation("Do not send the report to Jordan.", "Send the report to Jordan.")))
+    else:
+        print("UNKNOWN_CASE")
+except Exception as e:
+    print("ERROR:" + type(e).__name__)
+PYEOF
+
+_stt_run() {
+    PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" "$_STT_DRIVER" "$1" 2>/dev/null || echo "__PY_FAILED__"
+}
+
+check "remove_fillers: removes filler-heavy um/uh" "yes" "$(_stt_run filler_heavy)"
+check "remove_fillers: capitalizes after leading filler" "yes" "$(_stt_run leading_capitalized)"
+check "remove_fillers: collapses repeated word (the the)" "yes" "$(_stt_run stutter_repeated)"
+check "remove_fillers: collapses stutter (I I)" "yes" "$(_stt_run repeated_i)"
+check "remove_fillers: collapses dash stutter" "yes" "$(_stt_run dash_stutter)"
+check "remove_fillers: empty string" "yes" "$(_stt_run empty)"
+check "remove_fillers: whitespace-only" "yes" "$(_stt_run whitespace)"
+check "remove_fillers: clean text unchanged" "yes" "$(_stt_run clean_unchanged)"
+check "remove_fillers: numbers and negations preserved" "yes" "$(_stt_run numbers_negations)"
+check "remove_fillers: idempotent" "yes" "$(_stt_run idempotent)"
+
+check "sanity_ok_dictation accepts faithful clean" "True" "$(_stt_run sanity_accept_faithful)"
+check "sanity_ok_dictation accepts faithful clean (numbers/negation)" "True" "$(_stt_run sanity_accept_faithful2)"
+check "sanity_ok_dictation rejects empty" "False" "$(_stt_run sanity_reject_empty)"
+check "sanity_ok_dictation rejects grown output" "False" "$(_stt_run sanity_reject_grown)"
+check "sanity_ok_dictation rejects refusal/meta" "False" "$(_stt_run sanity_reject_refusal)"
+check "sanity_ok_dictation rejects duplicated output" "False" "$(_stt_run sanity_reject_duplicated)"
+check "sanity_ok_dictation rejects dropped number" "False" "$(_stt_run sanity_reject_dropped_number)"
+check "sanity_ok_dictation rejects dropped negation" "False" "$(_stt_run sanity_reject_dropped_negation)"
+
+rm -f "$_STT_DRIVER"
+
+# ── STT server (stt_server.py) ───────────────────────────────────
+
+section "stt_server structure"
+
+STT_SERVER_PY="$SCRIPT_DIR/stt_server.py"
+
+check "stt_server.py exists" "yes" "$([ -f "$STT_SERVER_PY" ] && echo yes || echo no)"
+check "stt_server.py compiles" "0" "$("$VENV_PYTHON" -m py_compile "$STT_SERVER_PY" 2>/dev/null; echo $?)"
+check "stt_server.py: flock prevents multiple daemons" "yes" "$(grep -q 'fcntl.flock' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: Unix socket (AF_UNIX)" "yes" "$(grep -q 'AF_UNIX' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: --managed mode support" "yes" "$(grep -q '\-\-managed' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: parent watchdog" "yes" "$(grep -q 'parent_watchdog' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: idle timeout" "yes" "$(grep -q 'IDLE_TIMEOUT' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: SIGTERM handling" "yes" "$(grep -q 'SIGTERM' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: threaded clients" "yes" "$(grep -q 'threading.Thread' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: decode lock" "yes" "$(grep -q 'threading.Lock' "$STT_SERVER_PY" && echo yes || echo no)"
+
+for _cmd in start audio partial stop cancel llm_clean clean; do
+    check "stt_server.py: protocol command $_cmd" \
+        "yes" "$(grep -q "\"$_cmd\"" "$STT_SERVER_PY" && echo yes || echo no)"
+done
+
+for _model in parakeet-v3 parakeet-v2 whisper-large-v3 whisper-large-v3-turbo; do
+    check "stt_server.py: model registry has $_model" \
+        "yes" "$(grep -q "\"$_model\"" "$STT_SERVER_PY" && echo yes || echo no)"
+done
+
+_STT_REG_OK=$(PYTHONPATH="$SCRIPT_DIR" "$VENV_PYTHON" - "$STT_SERVER_PY" << 'PYEOF' 2>/dev/null
+import re, sys
+try:
+    src = open(sys.argv[1]).read()
+except Exception:
+    print("no"); sys.exit(0)
+keys = ["parakeet-v3", "parakeet-v2", "whisper-large-v3", "whisper-large-v3-turbo"]
+ok = True
+for k in keys:
+    if not re.search(rf'"{re.escape(k)}"\s*:\s*"[^"]*mlx-community/[^"]+"', src):
+        ok = False
+print("yes" if ok else "no")
+PYEOF
+)
+check "stt_server.py: model registry maps keys to mlx-community repos" "yes" "$_STT_REG_OK"
+check "stt_server.py: parakeet-v3 maps to mlx-community/parakeet-tdt-0.6b-v3" \
+    "yes" "$(grep -q 'mlx-community/parakeet-tdt-0\.6b-v3' "$STT_SERVER_PY" && echo yes || echo no)"
+
+check "stt_server.py: socket path stt.sock" "yes" "$(grep -q 'stt\.sock' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: PID path stt_server.pid" "yes" "$(grep -q 'stt_server\.pid' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: lock path stt_server.lock" "yes" "$(grep -q 'stt_server\.lock' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py: log path stt.log" "yes" "$(grep -q 'stt\.log' "$STT_SERVER_PY" && echo yes || echo no)"
+
+# ── Dictation (Quoth.swift + packaging) ──────────────────────────
+
+section "Dictation (Quoth.swift)"
+
+check "Swift: DictationPanel class exists" \
+    "yes" "$(grep -q 'final class DictationPanel' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: DictationPanel canBecomeKey = true" \
+    "yes" "$(awk '/^final class DictationPanel:/,/^}/' "$SETTINGS_SWIFT" | grep -q 'override var canBecomeKey: Bool { true }' && echo yes || echo no)"
+check "Swift: DictationPanelController uses .nonactivatingPanel" \
+    "yes" "$(grep -q '\.nonactivatingPanel' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: DictationTextView class exists" \
+    "yes" "$(grep -q 'final class DictationTextView' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: DictationTextView handles Return (keyCode 36)" \
+    "yes" "$(awk '/final class DictationTextView/,/^}/' "$SETTINGS_SWIFT" | grep -q 'event.keyCode == 36' && echo yes || echo no)"
+check "Swift: DictationTextView Option+Return -> copy only" \
+    "yes" "$(awk '/final class DictationTextView/,/^}/' "$SETTINGS_SWIFT" | grep -q 'mods == \.option.*onReturn?(true)' && echo yes || echo no)"
+check "Swift: DictationTextView Return -> paste" \
+    "yes" "$(awk '/final class DictationTextView/,/^}/' "$SETTINGS_SWIFT" | grep -q 'mods.isEmpty.*onReturn?(false)' && echo yes || echo no)"
+check "Swift: DictationTextView Esc (keyCode 53) -> onEscape" \
+    "yes" "$(awk '/final class DictationTextView/,/^}/' "$SETTINGS_SWIFT" | grep -q 'event.keyCode == 53' && awk '/final class DictationTextView/,/^}/' "$SETTINGS_SWIFT" | grep -q 'onEscape?()' && echo yes || echo no)"
+check "Swift: PasteboardPromise conforms to NSPasteboardItemDataProvider" \
+    "yes" "$(grep -q 'final class PasteboardPromise: NSObject, NSPasteboardItemDataProvider' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: PasteboardPromise provides string and fires onRead" \
+    "yes" "$(awk '/final class PasteboardPromise/,/^}/' "$SETTINGS_SWIFT" | grep -q 'setString(text, forType: type)' && awk '/final class PasteboardPromise/,/^}/' "$SETTINGS_SWIFT" | grep -q 'onRead?()' && echo yes || echo no)"
+check "Swift: DictationRecorder uses AVAudioEngine" \
+    "yes" "$(grep -q 'final class DictationRecorder' "$SETTINGS_SWIFT" && grep -q 'AVAudioEngine' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: DictationRecorder installs input tap and emits mono float32" \
+    "yes" "$(awk '/final class DictationRecorder/,/^}/' "$SETTINGS_SWIFT" | grep -q 'installTap' && awk '/final class DictationRecorder/,/^}/' "$SETTINGS_SWIFT" | grep -q 'monoFloat32' && echo yes || echo no)"
+check "Swift: DictationRecorder requests mic permission via AVCaptureDevice" \
+    "yes" "$(grep -q 'AVCaptureDevice.requestAccess(for: .audio)' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: STTSocket class exists" \
+    "yes" "$(grep -q 'final class STTSocket' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: STTSocket path ~/.local/share/quoth/stt.sock" \
+    "yes" "$(grep -q '\.local/share/quoth/stt.sock' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: STTSocket uses AF_UNIX socket" \
+    "yes" "$(grep -q 'socket(AF_UNIX, SOCK_STREAM, 0)' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: DictationPanelController spawns stt_server.py --managed" \
+    "yes" "$(awk '/func spawnDaemonIfNeeded/,/^    }/' "$SETTINGS_SWIFT" | grep -q '\"--managed\"' && echo yes || echo no)"
+check "Swift: DictationPanelController captures frontmost app as target" \
+    "yes" "$(grep -q 'NSWorkspace.shared.frontmostApplication' "$SETTINGS_SWIFT" && grep -q 'targetApp = front' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste re-activates target app" \
+    "yes" "$(grep -q 'target.activate' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste snapshots pasteboard before writing" \
+    "yes" "$(grep -q 'savedPasteboard = pb.pasteboardItems' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste restores saved clipboard after read receipt" \
+    "yes" "$(grep -q 'pb.writeObjects(saved)' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste has unread timeout fallback" \
+    "yes" "$(grep -q 'deadline: .now() + 1.5' "$SETTINGS_SWIFT" && grep -q 'transcript left on the clipboard' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste writes transient/concealed/autogenerated markers" \
+    "yes" "$(grep -q 'org.nspasteboard.TransientType' "$SETTINGS_SWIFT" && grep -q 'org.nspasteboard.ConcealedType' "$SETTINGS_SWIFT" && grep -q 'org.nspasteboard.AutoGeneratedType' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: paste synthesizes Cmd+V" \
+    "yes" "$(grep -q 'virtualKey: 9' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: dictation stops TTS before recording" \
+    "yes" "$(awk '/func showDictationPanel/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'stopSpeaking' && awk '/func showDictationPanel/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'startRecording' && echo yes || echo no)"
+check "Swift: dictation hotkey keycode 39" \
+    "yes" "$(grep -q 'kDictateKeyCode: Int64 = 39' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: event tap mask includes keyDown and keyUp" \
+    "yes" "$(grep -q 'CGEventMask(1 << CGEventType.keyDown.rawValue)' "$SETTINGS_SWIFT" && grep -q 'CGEventMask(1 << CGEventType.keyUp.rawValue)' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: event tap handles keyUp events" \
+    "yes" "$(grep -q 'guard type == .keyDown || type == .keyUp' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: dictate keyDown ignores autorepeat" \
+    "yes" "$(grep -q 'keyboardEventAutorepeat.*== 0' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: dictate keyUp stops recording" \
+    "yes" "$(grep -q 'handleDictateKeyUp' "$SETTINGS_SWIFT" && grep -q 'finishRecording' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: menu has Dictate item" \
+    "yes" "$(grep -q 'Dictate\\u{2026}' "$SETTINGS_SWIFT" && grep -q 'openDictationPanel' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: menu has Dictation submenu" \
+    "yes" "$(grep -q 'submenuItem("Dictation"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: dictation menu has model/language/cleanup handlers" \
+    "yes" "$(grep -q 'pickSTTModel' "$SETTINGS_SWIFT" && grep -q 'pickSTTLanguage' "$SETTINGS_SWIFT" && grep -q 'toggleSTTCleanup' "$SETTINGS_SWIFT" && grep -q 'toggleSTTLLMCleanup' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Swift: applicationWillTerminate shuts down dictation" \
+    "yes" "$(awk '/applicationWillTerminate/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'dictationController?.shutdown' && echo yes || echo no)"
+check "Swift: deployBundledScripts lists stt_server.py and stt_clean.py" \
+    "yes" "$(awk '/func deployBundledScripts/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'stt_server.py' && awk '/func deployBundledScripts/,/^    }/' "$SETTINGS_SWIFT" | grep -q 'stt_clean.py' && echo yes || echo no)"
+check "Swift: accessibility warning mentions dictation hotkey" \
+    "yes" "$(grep -q 'Enable Accessibility for' "$SETTINGS_SWIFT" && grep -q "⌥⇧'" "$SETTINGS_SWIFT" && echo yes || echo no)"
+# ── Packaging + docs ─────────────────────────────────────────────
+
+section "Packaging and docs (local-only + dictation)"
+
+check "build-dmg.sh bundles stt_server.py and stt_clean.py" \
+    "yes" "$(grep -q 'stt_server.py' "$SCRIPT_DIR/build-dmg.sh" && grep -q 'stt_clean.py' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "build-dmg.sh does not bundle llm_clean.py or llm_server.py" \
+    "no" "$(grep -q 'llm_clean\.py\|llm_server\.py' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "build-dmg.sh Info.plist has NSMicrophoneUsageDescription" \
+    "yes" "$(grep -q 'NSMicrophoneUsageDescription' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "build-dmg.sh mic description mentions dictation" \
+    "yes" "$(grep -q 'transcribe dictation' "$SCRIPT_DIR/build-dmg.sh" && echo yes || echo no)"
+check "install.command Info.plist has NSMicrophoneUsageDescription" \
+    "yes" "$(grep -q 'NSMicrophoneUsageDescription' "$SCRIPT_DIR/install.command" && echo yes || echo no)"
+
+check "install-local.sh prefetch default model is gemma-3-12b-it-qat-4bit" \
+    "yes" "$(grep -q 'gemma-3-12b-it-qat-4bit' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh prefetch message says ~7.5 GB" \
+    "yes" "$(grep -q '~7.5 GB' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh still installs mlx-lm for dictation cleanup" \
+    "yes" "$(grep -q 'install mlx-lm' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh prefetch is opt-in via QUOTH_PREFETCH_STT_CLEANUP" \
+    "yes" "$(grep -q 'QUOTH_PREFETCH_STT_CLEANUP' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+check "install-local.sh prefetch uses STT_CLEANUP_MODEL default gemma" \
+    "yes" "$(grep -q 'STT_CLEANUP_MODEL_ID="${STT_CLEANUP_MODEL:-mlx-community/gemma-3-12b-it-qat-4bit}"' "$SCRIPT_DIR/install-local.sh" && echo yes || echo no)"
+
+for _doc in README.md PRINCIPLES.md docs/index.html CARD.md; do
+    check "docs: $_doc has no ElevenLabs mention" \
+        "no" "$(grep -qi 'elevenlabs' "$SCRIPT_DIR/$_doc" && echo yes || echo no)"
+done
+check "CHANGELOG Unreleased records ElevenLabs removal" \
+    "yes" "$(awk '/^## Unreleased/,/^## v1.2.0/' "$SCRIPT_DIR/CHANGELOG.md" | grep -qi 'ElevenLabs' && echo yes || echo no)"
+check "README uninstall list includes stt_server.py and stt_clean.py" \
+    "yes" "$(grep -q 'stt_server.py' "$SCRIPT_DIR/README.md" && grep -q 'stt_clean.py' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README uninstall list excludes llm_clean.py/llm_server.py" \
+    "no" "$(grep -q 'llm_clean\.py\|llm_server\.py' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README documents Microphone permission" \
+    "yes" "$(grep -qi 'Microphone' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+
+# TTS AI cleanup removed from docs (Dictation AI Cleanup remains)
+for _doc in README.md PRINCIPLES.md docs/index.html; do
+    for _tok in LLM_CLEANUP LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL llm_clean.py llm_server.py QUOTH_PREFETCH_LLM; do
+        check "docs: $_doc has no $_tok" \
+            "no" "$(grep -q "$_tok" "$SCRIPT_DIR/$_doc" && echo yes || echo no)"
+    done
+done
+# ── Config defaults consistency ──────────────────────────────────
+
+section "Config defaults consistency (STT + cleanup models)"
+
+check "Quoth.swift sttModel default parakeet-v3" \
+    "yes" "$(grep -q 'var sttModel.*= "parakeet-v3"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Quoth.swift sttCleanupModel default gemma-3-12b-it-qat-4bit" \
+    "yes" "$(grep -q 'var sttCleanupModel.*= "mlx-community/gemma-3-12b-it-qat-4bit"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Quoth.swift sttLanguage default en" \
+    "yes" "$(grep -q 'var sttLanguage.*= "en"' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Quoth.swift sttCleanup default on/true" \
+    "yes" "$(grep -q 'var sttCleanup.*= true' "$SETTINGS_SWIFT" && echo yes || echo no)"
+check "Quoth.swift sttAICleanup default off/false" \
+    "yes" "$(grep -q 'var sttAICleanup.*= false' "$SETTINGS_SWIFT" && echo yes || echo no)"
+
+check "stt_server.py default STT model parakeet-v3" \
+    "yes" "$(grep -qE 'DEFAULT[A-Z_]*[[:space:]]*=[[:space:]]*"parakeet-v3"' "$STT_SERVER_PY" && echo yes || echo no)"
+check "stt_server.py parakeet-v3 -> mlx-community/parakeet-tdt-0.6b-v3" \
+    "yes" "$(grep -q 'mlx-community/parakeet-tdt-0\.6b-v3' "$STT_SERVER_PY" && echo yes || echo no)"
+
+check "stt_clean.py default cleanup model gemma-3-12b-it-qat-4bit" \
+    "yes" "$(grep -qE '(DEFAULT_MODEL|DEFAULT_CLEANUP_MODEL|STT_CLEANUP_MODEL)[[:space:]]*=[[:space:]]*"mlx-community/gemma-3-12b-it-qat-4bit"' "$STT_CLEAN_PY" && echo yes || echo no)"
+
+check "README config sample STT_MODEL parakeet-v3" \
+    "yes" "$(grep -q '^STT_MODEL="parakeet-v3"' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README config sample STT_LANGUAGE en" \
+    "yes" "$(grep -q '^STT_LANGUAGE="en"' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README config sample STT_CLEANUP on" \
+    "yes" "$(grep -q '^STT_CLEANUP="on"' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README config sample STT_AI_CLEANUP off" \
+    "yes" "$(grep -q '^STT_AI_CLEANUP="off"' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "README config sample STT_CLEANUP_MODEL matches" \
+    "yes" "$(grep -q '^STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"' "$SCRIPT_DIR/README.md" && echo yes || echo no)"
+check "PRINCIPLES STT model default parakeet-v3" \
+    "yes" "$(grep -q '| STT model | STT_MODEL | parakeet-v3 |' "$SCRIPT_DIR/PRINCIPLES.md" && echo yes || echo no)"
+check "PRINCIPLES STT cleanup model default matches" \
+    "yes" "$(grep -q '| STT cleanup model | STT_CLEANUP_MODEL | mlx-community/gemma-3-12b-it-qat-4bit |' "$SCRIPT_DIR/PRINCIPLES.md" && echo yes || echo no)"
+check "PRINCIPLES STT AI cleanup default off" \
+    "yes" "$(grep -q '| STT AI cleanup | STT_AI_CLEANUP | off |' "$SCRIPT_DIR/PRINCIPLES.md" && echo yes || echo no)"
+
 # ── Summary ──────────────────────────────────────────────────────
 
 printf "\n────────────────────────────────────────────\n"
 printf "  %d passed, %d failed\n\n" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
+

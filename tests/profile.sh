@@ -85,9 +85,6 @@ chmod +x "$_STUBS/afplay"
 # osascript stub: mute check returns false
 printf '#!/bin/bash\necho "false"\n' > "$_STUBS/osascript"
 chmod +x "$_STUBS/osascript"
-# security stub: no API key
-printf '#!/bin/bash\nexit 1\n' > "$_STUBS/security"
-chmod +x "$_STUBS/security"
 # afinfo stub: fake duration
 printf '#!/bin/bash\necho "   estimated duration: 3.000000 sec"\n' > "$_STUBS/afinfo"
 chmod +x "$_STUBS/afinfo"
@@ -100,7 +97,7 @@ _TRACE=$(mktemp)
 # Use a temp file for input to avoid pipe (which prevents stderr redirect).
 _INPUT=$(mktemp)
 printf '%s' "$TEXT" > "$_INPUT"
-TTS_BACKEND=local QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 PATH="$_STUBS:$PATH" \
+QUOTH_MUTE_CHECKED=1 QUOTH_NO_QUEUE_PLAYER=1 PATH="$_STUBS:$PATH" \
     PS4='+$(/usr/bin/perl -MTime::HiRes=time -e "printf q{%.6f }, time") ' \
     bash -x "$SPEAK_SH" < "$_INPUT" >"$_TRACE.out" 2>"$_TRACE" || true
 rm -f "$_INPUT" "$_TRACE.out"
@@ -124,7 +121,7 @@ T_VALIDATE=$(_first_ts '\[\[.*=~.*\[:space:\]')       # whitespace check
 T_ICONV=$(_first_ts 'iconv')                          # UTF-8 cleanup
 T_MUTE=$(_first_ts '_AUDIO_TOOL=\|output muted\|osascript')  # mute check
 T_SPLIT=$(_first_ts 'split_sentences')                 # sentence splitting
-T_FIRST_GEN=$(_first_ts 'tts_daemon_request\|run_local_tts\|run_elevenlabs_tts')  # first TTS
+T_FIRST_GEN=$(_first_ts 'tts_daemon_request\|run_local_tts')  # first TTS
 T_FIRST_PLAY=$(_first_ts 'play_audio')                 # first play_audio call
 T_LAST_LINE=$(tail -1 "$_TRACE" | awk '{print $1}' | tr -d '+')  # end of script
 
