@@ -5,9 +5,9 @@
 # all dependencies.  Requires Python 3.10+ — if none is found on the system,
 # a standalone build is downloaded automatically.
 #
-# Called by install.command (during setup), speak.sh (on quota hit), or the
-# menu bar settings app (when selecting a backend that needs local TTS).
-# Updates ~/.config/quoth/config to reflect the new backend.
+# Called by install.command (during setup) or the Quoth menu bar app
+# (Install Local TTS…).
+# Updates ~/.config/quoth/config for local TTS.
 
 set -eo pipefail
 
@@ -172,12 +172,12 @@ else
     echo "mlx-audio installed."
 fi
 
-# ── Ensure mlx-lm (optional LLM cleanup pass) is installed ────────
+# ── Ensure mlx-lm (optional Dictation AI Cleanup) is installed ────
 # Idempotent: covers both a fresh venv and an upgrade of an existing one.
 if ! "$VENV_DIR/bin/python3" -c "import mlx_lm" 2>/dev/null; then
-    echo "Installing mlx-lm for the optional LLM cleanup pass…"
+    echo "Installing mlx-lm for optional Dictation AI Cleanup…"
     "$VENV_DIR/bin/pip" install mlx-lm 2>&1 || \
-        echo "Warning: mlx-lm install failed; LLM cleanup will be unavailable until reinstall." >&2
+        echo "Warning: mlx-lm install failed; Dictation AI Cleanup will be unavailable until reinstall." >&2
 fi
 
 # ── Download Kokoro model ──────────────────────────────────────
@@ -197,26 +197,27 @@ else
     echo "Kokoro model already cached."
 fi
 
-# ── Download AI cleanup model (opt-in) ───────────────────────────
-# The ~2.8 GB AI-cleanup model is OPT-IN: it is NOT pulled when you install
-# local TTS.  It downloads lazily the first time AI Cleanup is enabled (the
-# llm_server daemon fetches it).  Set QUOTH_PREFETCH_LLM=1 to pre-fetch it
-# here instead.  Gated to the real install dir so the test dev venv never pulls it.
-if [ "${QUOTH_PREFETCH_LLM:-0}" = "1" ] && [ "$VENV_DIR" = "$HOME/.local/share/quoth/venv" ]; then
-    LLM_MODEL_ID="${LLM_MODEL:-mlx-community/gemma-3-4b-it-qat-4bit}"
-    if ! "$VENV_DIR/bin/python3" -c "from huggingface_hub import try_to_load_from_cache; assert try_to_load_from_cache('$LLM_MODEL_ID', 'config.json') is not None" 2>/dev/null; then
-        echo "Downloading AI cleanup model ($LLM_MODEL_ID, ~2.8 GB)…"
+# ── Download dictation cleanup model (opt-in) ────────────────────
+# The ~7.5 GB dictation cleanup model is OPT-IN: it is NOT pulled when you
+# install local TTS.  It downloads lazily the first time Dictation AI Cleanup
+# is enabled (the stt_server daemon fetches it).  Set
+# QUOTH_PREFETCH_STT_CLEANUP=1 to pre-fetch it here instead.  Gated to the real
+# install dir so the test dev venv never pulls it.
+if [ "${QUOTH_PREFETCH_STT_CLEANUP:-0}" = "1" ] && [ "$VENV_DIR" = "$HOME/.local/share/quoth/venv" ]; then
+    STT_CLEANUP_MODEL_ID="${STT_CLEANUP_MODEL:-mlx-community/gemma-3-12b-it-qat-4bit}"
+    if ! "$VENV_DIR/bin/python3" -c "from huggingface_hub import try_to_load_from_cache; assert try_to_load_from_cache('$STT_CLEANUP_MODEL_ID', 'config.json') is not None" 2>/dev/null; then
+        echo "Downloading dictation cleanup model ($STT_CLEANUP_MODEL_ID, ~7.5 GB)…"
         set +e
-        "$VENV_DIR/bin/python3" -c "from huggingface_hub import snapshot_download; snapshot_download('$LLM_MODEL_ID')" 2>&1
-        llm_dl_exit=$?
+        "$VENV_DIR/bin/python3" -c "from huggingface_hub import snapshot_download; snapshot_download('$STT_CLEANUP_MODEL_ID')" 2>&1
+        stt_dl_exit=$?
         set -e
-        if [ $llm_dl_exit -ne 0 ]; then
-            echo "Warning: AI cleanup model download failed. It will download on first use." >&2
+        if [ $stt_dl_exit -ne 0 ]; then
+            echo "Warning: dictation cleanup model download failed. It will download on first use." >&2
         else
-            echo "AI cleanup model downloaded."
+            echo "dictation cleanup model downloaded."
         fi
     else
-        echo "AI cleanup model already cached."
+        echo "dictation cleanup model already cached."
     fi
 fi
 
@@ -226,20 +227,30 @@ if [ "$VENV_DIR" = "$HOME/.local/share/quoth/venv" ]; then
     mkdir -p "$(dirname "$_CONFIG")"
 
     if [ -f "$_CONFIG" ]; then
-        # Mark local as installed — don't change the active backend (caller decides)
-        if grep -q '^TTS_BACKENDS_INSTALLED=' "$_CONFIG"; then
-            sed -i '' 's/^TTS_BACKENDS_INSTALLED=.*/TTS_BACKENDS_INSTALLED="both"/' "$_CONFIG"
-        else
-            printf 'TTS_BACKENDS_INSTALLED="both"\n' >> "$_CONFIG"
-        fi
+        # Existing config: leave user settings intact, stripping only the
+        # legacy cloud-backend and unused TTS cleanup-model keys (no longer read by speak.sh).
+        _TMPCONF=$(mktemp)
+        while IFS= read -r line; do
+            case "$line" in
+                TTS_BACKEND=*|TTS_BACKENDS_INSTALLED=*|VOICE_ID=*|MODEL_ID=*|STABILITY=*|SIMILARITY_BOOST=*|STYLE=*|USE_SPEAKER_BOOST=*|SPEED=*|LLM_CLEANUP=*|LLM_BACKEND=*|LLM_MODEL=*|OLLAMA_HOST=*|OLLAMA_MODEL=*)
+                    ;;
+                *)
+                    printf '%s\n' "$line"
+                    ;;
+            esac
+        done < "$_CONFIG" > "$_TMPCONF"
+        mv "$_TMPCONF" "$_CONFIG"
     else
-        # Create config with auto backend (degrades to local if no API key)
+        # Create local-only config
         cat > "$_CONFIG" << 'EOF'
-TTS_BACKEND="auto"
-TTS_BACKENDS_INSTALLED="both"
 LOCAL_VOICE="bf_lily"
-SPEED="1.0"
 LOCAL_SPEED="1.0"
+SENTENCE_PAUSE="400"
+STT_MODEL="parakeet-v3"
+STT_LANGUAGE="en"
+STT_CLEANUP="on"
+STT_AI_CLEANUP="off"
+STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"
 EOF
     fi
 

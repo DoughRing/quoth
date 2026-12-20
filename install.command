@@ -91,7 +91,7 @@ unspin() {
 }
 
 # ── Welcome ───────────────────────────────────────────────────────
-result=$(osascript -e 'button returned of (display dialog "Welcome to Quoth!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Optionally install local TTS + a local AI cleanup model for natural offline speech (Apple Silicon, ~3 GB download)" with title "Quoth" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
+result=$(osascript -e 'button returned of (display dialog "Welcome to Quoth!\n\nThis installer will:\n  • Copy the speak script into ~/.local/bin\n  • Build a menu bar app that registers ⌥⇧/ as a global hotkey\n  • Install local TTS (Kokoro, ~350 MB) for natural offline speech; dictation models download on demand (Apple Silicon)" with title "Quoth" buttons {"Quit", "Continue"} default button "Continue" with icon note)' 2>/dev/null || true)
 [ "$result" = "Quit" ] && exit 0
 _focus_terminal
 
@@ -99,66 +99,9 @@ _focus_terminal
 IS_ARM64=false
 [ "$(uname -m)" = "arm64" ] && IS_ARM64=true
 
-# ── Backend choice ───────────────────────────────────────────────
-BACKEND_CHOICE="ElevenLabs Only"
-if $IS_ARM64; then
-    BACKEND_CHOICE=$(osascript -e 'button returned of (display dialog "Choose your TTS backend:" & return & return & "• ElevenLabs Only — cloud API" & return & "• Both — ElevenLabs + local fallback" & return & "• Local Only — free, runs on your Mac" with title "Quoth" buttons {"ElevenLabs Only", "Both", "Local Only"} default button "Both" with icon note)' 2>/dev/null || true)
-    [ -z "$BACKEND_CHOICE" ] && BACKEND_CHOICE="ElevenLabs Only"
-    _focus_terminal
-fi
-
-# ── API Key ──────────────────────────────────────────────────────
-# Validate a key by calling /v1/user/subscription (needs User Read permission).
-# Sets _KEY_ERROR to an error message, or empty on success.
-validate_api_key() {
-    _KEY_ERROR=""
-    local http_code
-    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 \
-        -H "xi-api-key: $1" \
-        "https://api.elevenlabs.io/v1/user/subscription" 2>/dev/null) || true
-    case "$http_code" in
-        200) _KEY_ERROR="" ;;
-        401) _KEY_ERROR="Invalid API key. Check that you copied the full key." ;;
-        403) _KEY_ERROR="This key is missing required permissions.\\nEnable Text-to-Speech and User Read at elevenlabs.io." ;;
-        000) _KEY_ERROR="Could not reach ElevenLabs. Check your internet connection." ;;
-        *)   _KEY_ERROR="ElevenLabs returned HTTP $http_code. Try again later." ;;
-    esac
-}
-
-# Prompt for API key with validation. Loops until valid or skipped/cancelled.
-#   $1 = prompt text, $2 = skip button label
-prompt_api_key() {
-    local prompt="$1" skip_btn="$2" key="" err_prefix=""
-    while true; do
-        key=$(osascript -e "text returned of (display dialog \"${err_prefix}${prompt}\" with title \"Quoth\" default answer \"\" with hidden answer buttons {\"${skip_btn}\", \"Install\"} default button \"Install\")" 2>/dev/null || true)
-        [ -z "$key" ] && break  # user clicked Skip/Cancel
-        validate_api_key "$key"
-        if [ -z "$_KEY_ERROR" ]; then
-            API_KEY="$key"
-            return 0
-        fi
-        err_prefix="${_KEY_ERROR}\\n\\n"
-    done
-    return 1  # skipped or cancelled
-}
-
-API_KEY=""
-if [ "$BACKEND_CHOICE" = "Local Only" ]; then
-    : # no API key needed
-elif [ "$BACKEND_CHOICE" = "Both" ]; then
-    prompt_api_key \
-        "Paste your ElevenLabs API key:\\n\\nThe key needs Text-to-Speech and User Read permissions.\\n\\nSkip to use local TTS only when ElevenLabs is unavailable." \
-        "Skip" || true
-    _focus_terminal
-else
-    # ElevenLabs Only (or Intel — same thing)
-    if ! prompt_api_key \
-        "Paste your ElevenLabs API key:\\n\\nThe key needs Text-to-Speech and User Read permissions." \
-        "Cancel"; then
-        osascript -e 'display dialog "No API key entered. Installation cancelled." with title "Quoth" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null || true
-        exit 1
-    fi
-    _focus_terminal
+if ! $IS_ARM64; then
+    osascript -e 'display dialog "Quoth requires an Apple Silicon Mac (M1 or later).\n\nQuoth uses local TTS only — there is no cloud fallback." with title "Quoth" buttons {"OK"} default button "OK" with icon stop' 2>/dev/null || true
+    exit 1
 fi
 
 # ── Settings app choice (ask before work begins) ─────────────────
@@ -166,19 +109,6 @@ settings_result=$(osascript -e 'button returned of (display dialog "Install the 
 _focus_terminal
 
 header
-
-# ── Store key in Keychain ─────────────────────────────────────────
-if [ -n "$API_KEY" ]; then
-    if security add-generic-password \
-        -a "quoth" \
-        -s "quoth-api-key" \
-        -w "$API_KEY" \
-        -U 2>/dev/null; then
-        step "API key stored in Keychain"
-    else
-        printf '  \033[33m⚠\033[0m  Could not store API key in Keychain (will prompt on use)\n'
-    fi
-fi
 
 # ── Log file ─────────────────────────────────────────────────────
 _LOG_DIR="$HOME/.local/share/quoth"
@@ -235,30 +165,23 @@ if ! xcrun swiftc --version >/dev/null 2>&1; then
     fi
 fi
 
-# ── Install mlx-audio (Both or Local Only on Apple Silicon) ──────
-if $IS_ARM64 && [ "$BACKEND_CHOICE" != "ElevenLabs Only" ]; then
-    spin "Installing local TTS + AI cleanup model — downloads ~3 GB (Kokoro voice + AI model), may take a few minutes…"
-    if bash "$SCRIPT_DIR/install-local.sh" >> "$_LOG_FILE" 2>&1; then
-        mlx_ok=0
-    else
-        mlx_ok=$?
-    fi
-    unspin
-    if [ $mlx_ok -eq 0 ]; then
-        step "Local TTS + AI cleanup model installed"
-    else
-        printf '  \033[31m✗\033[0m  mlx-audio installation failed\n'
-        _mlx_err=$(grep -iE '(^ERROR|^fatal|exception|failed|not found|no matching)' "$_LOG_FILE" \
-            | tail -3 | tr '"\\' "'/" | head -c 500)
-        [ -z "$_mlx_err" ] && _mlx_err=$(tail -3 "$_LOG_FILE" 2>/dev/null | tr '"\\' "'/")
-        if [ "$BACKEND_CHOICE" = "Local Only" ]; then
-            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-An internet connection is required for the first install.}\n\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
-            exit 1
-        else
-            osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-Check your internet connection.}\n\nElevenLabs will be used instead.\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon caution" 2>/dev/null || true
-            _focus_terminal
-        fi
-    fi
+# ── Install mlx-audio (local TTS) ────────────────────────────────
+spin "Installing local TTS (Kokoro) — downloads ~350 MB, may take a few minutes…"
+if bash "$SCRIPT_DIR/install-local.sh" >> "$_LOG_FILE" 2>&1; then
+    mlx_ok=0
+else
+    mlx_ok=$?
+fi
+unspin
+if [ $mlx_ok -eq 0 ]; then
+    step "Local TTS installed"
+else
+    printf '  \033[31m✗\033[0m  mlx-audio installation failed\n'
+    _mlx_err=$(grep -iE '(^ERROR|^fatal|exception|failed|not found|no matching)' "$_LOG_FILE" \
+        | tail -3 | tr '"\\' "'/" | head -c 500)
+    [ -z "$_mlx_err" ] && _mlx_err=$(tail -3 "$_LOG_FILE" 2>/dev/null | tr '"\\' "'/")
+    osascript -e "display dialog \"Could not install local TTS.\n\n${_mlx_err:-An internet connection is required for the first install.}\n\nFull log: ~/.local/share/quoth/install.log\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
+    exit 1
 fi
 
 # ── Ensure ftfy is available for text normalization ───────────────
@@ -286,8 +209,8 @@ mkdir -p "$INSTALL_DIR"
 cp -f "$SCRIPT_DIR/speak.sh" "$INSTALL_DIR/speak.sh"
 cp -f "$SCRIPT_DIR/normalize.py" "$INSTALL_DIR/normalize.py"
 cp -f "$SCRIPT_DIR/tts_server.py" "$INSTALL_DIR/tts_server.py"
-cp -f "$SCRIPT_DIR/llm_clean.py" "$INSTALL_DIR/llm_clean.py"
-cp -f "$SCRIPT_DIR/llm_server.py" "$INSTALL_DIR/llm_server.py"
+cp -f "$SCRIPT_DIR/stt_server.py" "$INSTALL_DIR/stt_server.py"
+cp -f "$SCRIPT_DIR/stt_clean.py" "$INSTALL_DIR/stt_clean.py"
 cp -f "$SCRIPT_DIR/install-local.sh" "$INSTALL_DIR/install-local.sh"
 if [ -f "$SCRIPT_DIR/uninstall.command" ]; then
     cp -f "$SCRIPT_DIR/uninstall.command" "$INSTALL_DIR/uninstall.command"
@@ -522,55 +445,57 @@ step "Quick Action created"
 
 # ── Write config (before building the app — avoids first-run race) ─
 # install-local.sh may have created a partial config earlier;
-# this ensures correct values for the chosen backend.
+# this ensures the local + STT keys exist.
 mkdir -p "$HOME/.config/quoth"
-case "$BACKEND_CHOICE" in
-    "ElevenLabs Only")
-        _CFG_BACKEND="elevenlabs"
-        _CFG_INSTALLED="elevenlabs"
-        ;;
-    "Both")
-        _CFG_BACKEND="auto"
-        if [ "${mlx_ok:-1}" -eq 0 ]; then
-            _CFG_INSTALLED="both"
-        else
-            _CFG_INSTALLED="elevenlabs"
-        fi
-        ;;
-    "Local Only")
-        _CFG_BACKEND="local"
-        _CFG_INSTALLED="local"
-        ;;
-esac
 
 _EXISTING_CONFIG="$HOME/.config/quoth/config"
 if [ -f "$_EXISTING_CONFIG" ]; then
-    # Re-install: update backend fields, preserve user customizations
+    # Re-install: strip legacy cloud-backend and unused TTS cleanup-model keys,
+    # preserve user customizations, and ensure the local + STT keys exist.
     _TMPCONF=$(mktemp)
+    _has_local_voice=false
+    _has_local_speed=false
+    _has_sentence_pause=false
+    _has_stt_model=false
+    _has_stt_language=false
+    _has_stt_cleanup=false
+    _has_stt_ai_cleanup=false
+    _has_stt_cleanup_model=false
     while IFS= read -r line; do
         case "$line" in
-            TTS_BACKEND=*)           echo "TTS_BACKEND=\"$_CFG_BACKEND\"" ;;
-            TTS_BACKENDS_INSTALLED=*) echo "TTS_BACKENDS_INSTALLED=\"$_CFG_INSTALLED\"" ;;
-            *)                        echo "$line" ;;
+            TTS_BACKEND=*|TTS_BACKENDS_INSTALLED=*|VOICE_ID=*|MODEL_ID=*|STABILITY=*|SIMILARITY_BOOST=*|STYLE=*|USE_SPEAKER_BOOST=*|SPEED=*|LLM_CLEANUP=*|LLM_BACKEND=*|LLM_MODEL=*|OLLAMA_HOST=*|OLLAMA_MODEL=*)
+                ;;
+            LOCAL_VOICE=*)       _has_local_voice=true;       printf '%s\n' "$line" ;;
+            LOCAL_SPEED=*)       _has_local_speed=true;       printf '%s\n' "$line" ;;
+            SENTENCE_PAUSE=*)    _has_sentence_pause=true;    printf '%s\n' "$line" ;;
+            STT_MODEL=*)         _has_stt_model=true;         printf '%s\n' "$line" ;;
+            STT_LANGUAGE=*)      _has_stt_language=true;      printf '%s\n' "$line" ;;
+            STT_CLEANUP=*)       _has_stt_cleanup=true;       printf '%s\n' "$line" ;;
+            STT_AI_CLEANUP=*)    _has_stt_ai_cleanup=true;    printf '%s\n' "$line" ;;
+            STT_CLEANUP_MODEL=*) _has_stt_cleanup_model=true; printf '%s\n' "$line" ;;
+            *)                   printf '%s\n' "$line" ;;
         esac
     done < "$_EXISTING_CONFIG" > "$_TMPCONF"
+    $_has_local_voice       || printf 'LOCAL_VOICE="bf_lily"\n' >> "$_TMPCONF"
+    $_has_local_speed       || printf 'LOCAL_SPEED="1.0"\n' >> "$_TMPCONF"
+    $_has_sentence_pause    || printf 'SENTENCE_PAUSE="400"\n' >> "$_TMPCONF"
+    $_has_stt_model         || printf 'STT_MODEL="parakeet-v3"\n' >> "$_TMPCONF"
+    $_has_stt_language      || printf 'STT_LANGUAGE="en"\n' >> "$_TMPCONF"
+    $_has_stt_cleanup       || printf 'STT_CLEANUP="on"\n' >> "$_TMPCONF"
+    $_has_stt_ai_cleanup    || printf 'STT_AI_CLEANUP="off"\n' >> "$_TMPCONF"
+    $_has_stt_cleanup_model || printf 'STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"\n' >> "$_TMPCONF"
     mv "$_TMPCONF" "$_EXISTING_CONFIG"
     step "Config updated (existing settings preserved)"
 else
     cat > "$_EXISTING_CONFIG" << CFGEOF
-TTS_BACKEND="$_CFG_BACKEND"
-TTS_BACKENDS_INSTALLED="$_CFG_INSTALLED"
-VOICE_ID="pFZP5JQG7iQjIQuC4Bku"
-MODEL_ID="eleven_flash_v2_5"
-STABILITY="0.5"
-SIMILARITY_BOOST="0.75"
-STYLE="0.0"
-USE_SPEAKER_BOOST="true"
-SPEED="1.0"
 LOCAL_VOICE="bf_lily"
 LOCAL_SPEED="1.0"
-LLM_CLEANUP="off"
-LLM_BACKEND="local"
+SENTENCE_PAUSE="400"
+STT_MODEL="parakeet-v3"
+STT_LANGUAGE="en"
+STT_CLEANUP="on"
+STT_AI_CLEANUP="off"
+STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"
 CFGEOF
     step "Default config created"
 fi
@@ -624,6 +549,8 @@ if [ "$settings_result" = "Install" ]; then
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Quoth records your voice to transcribe dictation on this Mac.</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
 </dict>
@@ -772,7 +699,7 @@ fi
 if [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -eq 0 ]; then
     _DONE_MSG="Quoth is installed!\n\n⌥⇧/ (Option + Shift + /) speaks your selection anywhere — including Electron apps like Beeper, Slack, and VS Code.\n\nThe ⊶ icon in your menu bar lets you change voice, model, and speed.\n\nFirst use (and after any reinstall): grant Accessibility access when Quoth prompts — or enable it in System Settings → Privacy & Security → Accessibility — so the ⌥⇧/ hotkey works."
     if [ "${mlx_ok:-1}" -eq 0 ]; then
-        _DONE_MSG="$_DONE_MSG\n\nLocal TTS is ready — the Kokoro voice and AI cleanup models have been downloaded.\n\nTurn on AI Cleanup anytime from the menu bar for more natural speech."
+        _DONE_MSG="$_DONE_MSG\n\nLocal TTS is ready — the Kokoro voice model has been downloaded."
     fi
     osascript -e "display dialog \"$_DONE_MSG\" with title \"Quoth\" buttons {\"Done\"} default button \"Done\" with icon note" 2>/dev/null || true
 elif [ "${settings_result:-}" = "Install" ] && [ "${compile_ok:-1}" -ne 0 ]; then

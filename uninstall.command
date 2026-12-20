@@ -22,7 +22,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-result=$(osascript -e 'button returned of (display dialog "This will completely remove Quoth:\n\n  • Stop and remove the menu bar app\n  • Remove Accessibility permission\n  • Remove the speak script\n  • Remove the Services workflow\n  • Remove settings and config\n  • Remove the local TTS environment\n  • Remove the API key from Keychain\n  • Remove the login item (if set)" with title "Quoth" buttons {"Cancel", "Uninstall"} default button "Cancel" with icon caution)' 2>/dev/null || true)
+result=$(osascript -e 'button returned of (display dialog "This will completely remove Quoth:\n\n  • Stop and remove the menu bar app\n  • Remove Accessibility permission\n  • Remove the speak script\n  • Remove the Services workflow\n  • Remove settings and config\n  • Remove the local TTS environment\n  • Remove the login item (if set)" with title "Quoth" buttons {"Cancel", "Uninstall"} default button "Cancel" with icon caution)' 2>/dev/null || true)
 [ "$result" = "Uninstall" ] || exit 0
 
 printf '\033[2J\033[H'
@@ -51,6 +51,9 @@ step "App bundle removed"
 # ── Remove scripts ────────────────────────────────────────────────
 rm -f "$HOME/.local/bin/speak.sh"
 rm -f "$HOME/.local/bin/tts_server.py"
+rm -f "$HOME/.local/bin/stt_server.py"
+rm -f "$HOME/.local/bin/stt_clean.py"
+rm -f "$HOME/.local/bin/normalize.py"
 rm -f "$HOME/.local/bin/install-local.sh"
 rm -f "$HOME/.local/bin/uninstall.command"
 rm -f "$HOME/.local/bin/quoth-audio"
@@ -77,12 +80,6 @@ fi
 # ── Remove local TTS data (venv, daemon, standalone Python) ────
 rm -rf "$HOME/.local/share/quoth"
 step "Local TTS data removed"
-
-# ── Remove API key from Keychain ──────────────────────────────────
-security delete-generic-password \
-    -a "quoth" \
-    -s "quoth-api-key" 2>/dev/null || true
-step "API key removed from Keychain"
 
 # ── Remove login item ────────────────────────────────────────────
 osascript -e 'tell application "System Events" to delete (every login item whose name is "Quoth")' 2>/dev/null || true

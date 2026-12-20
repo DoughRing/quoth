@@ -1,6 +1,7 @@
 import Cocoa
 import ApplicationServices
 import CoreAudio
+import AVFoundation
 
 // MARK: - Editable text field
 //
@@ -31,45 +32,23 @@ final class EditableTextField: NSTextField {
 private let configDir  = (NSHomeDirectory() as NSString).appendingPathComponent(".config/quoth")
 private let configPath = (configDir as NSString).appendingPathComponent("config")
 private let speakPath  = (NSHomeDirectory() as NSString).appendingPathComponent(".local/bin/speak.sh")
-// User-defined ElevenLabs voices live in their own JSON file (not the
-// bash-sourced `config`) so arbitrary names never need shell escaping.
-private let customVoicesPath = (configDir as NSString).appendingPathComponent("custom_voices.json")
 
 // MARK: - Config model
 
-/// A user-added ElevenLabs voice (a display name + voice ID).
-struct CustomVoice: Codable {
-    var name: String
-    var id: String
-}
-
 struct Config {
-    // Backend selection
-    var ttsBackend:         String = "auto"          // "auto", "elevenlabs", or "local"
-    var backendsInstalled:  String = "elevenlabs"   // "elevenlabs", "local", or "both"
-
-    // ElevenLabs settings
-    var voiceId:         String = "pFZP5JQG7iQjIQuC4Bku"
-    var customVoices:    [CustomVoice] = []
-    var modelId:         String = "eleven_flash_v2_5"
-    var stability:       Double = 0.5
-    var similarityBoost: Double = 0.75
-    var style:           Double = 0.0
-    var useSpeakerBoost: Bool   = true
-
     // Local TTS settings
     var localVoice:      String = "bf_lily"
     var localSpeed:      Double = 1.0
 
-    // ElevenLabs speed (shared name kept for config compat)
-    var speed:           Double = 1.0
-
     // Inter-sentence pause (milliseconds at 1.0x speed, scales with speed)
     var sentencePause:   Int    = 400
 
-    // LLM cleanup pass (optional second pass after normalize.py)
-    var llmCleanup:      Bool   = false           // on/off
-    var llmBackend:      String = "local"         // "local" (MLX) or "ollama"
+    // Dictation (STT) settings
+    var sttModel:        String = "parakeet-v3"
+    var sttLanguage:     String = "en"
+    var sttCleanup:      Bool   = true            // deterministic filler removal
+    var sttAICleanup:    Bool   = false           // optional LLM cleanup pass
+    var sttCleanupModel: String = "mlx-community/gemma-3-12b-it-qat-4bit"
 
     static func load() -> Config {
         var c = Config()
@@ -88,27 +67,16 @@ struct Config {
                 value = String(value.dropFirst().dropLast())
             }
             switch key {
-            case "TTS_BACKEND":          c.ttsBackend        = value
-            case "TTS_BACKENDS_INSTALLED":c.backendsInstalled = value
-            case "VOICE_ID":             c.voiceId            = value
-            case "MODEL_ID":             c.modelId            = value
-            case "STABILITY":            c.stability          = Double(value) ?? c.stability
-            case "SIMILARITY_BOOST":     c.similarityBoost    = Double(value) ?? c.similarityBoost
-            case "STYLE":                c.style              = Double(value) ?? c.style
-            case "USE_SPEAKER_BOOST":    c.useSpeakerBoost    = value == "true" || value == "1"
-            case "SPEED":                c.speed              = Double(value) ?? c.speed
             case "LOCAL_VOICE":          c.localVoice         = value
             case "LOCAL_SPEED":          c.localSpeed         = Double(value) ?? c.localSpeed
             case "SENTENCE_PAUSE":       c.sentencePause      = Int(value) ?? c.sentencePause
-            case "LLM_CLEANUP":          c.llmCleanup         = value == "on" || value == "true" || value == "1"
-            case "LLM_BACKEND":          c.llmBackend         = value
+            case "STT_MODEL":            c.sttModel           = value
+            case "STT_LANGUAGE":         c.sttLanguage        = value
+            case "STT_CLEANUP":          c.sttCleanup         = value == "on" || value == "true" || value == "1"
+            case "STT_AI_CLEANUP":       c.sttAICleanup       = value == "on" || value == "true" || value == "1"
+            case "STT_CLEANUP_MODEL":     c.sttCleanupModel    = value
             default: break
             }
-        }
-        // Custom voices live in a separate JSON file.
-        if let data = FileManager.default.contents(atPath: customVoicesPath),
-           let voices = try? JSONDecoder().decode([CustomVoice].self, from: data) {
-            c.customVoices = voices
         }
         return c
     }
@@ -117,43 +85,21 @@ struct Config {
         try? FileManager.default.createDirectory(
             atPath: configDir, withIntermediateDirectories: true, attributes: nil)
         let lines = [
-            "TTS_BACKEND=\"\(ttsBackend)\"",
-            "TTS_BACKENDS_INSTALLED=\"\(backendsInstalled)\"",
-            "VOICE_ID=\"\(voiceId)\"",
-            "MODEL_ID=\"\(modelId)\"",
-            "STABILITY=\"\(String(format: "%.2f", stability))\"",
-            "SIMILARITY_BOOST=\"\(String(format: "%.2f", similarityBoost))\"",
-            "STYLE=\"\(String(format: "%.2f", style))\"",
-            "USE_SPEAKER_BOOST=\"\(useSpeakerBoost ? "true" : "false")\"",
-            "SPEED=\"\(String(format: "%.2f", speed))\"",
             "LOCAL_VOICE=\"\(localVoice)\"",
             "LOCAL_SPEED=\"\(String(format: "%.2f", localSpeed))\"",
             "SENTENCE_PAUSE=\"\(sentencePause)\"",
-            "LLM_CLEANUP=\"\(llmCleanup ? "on" : "off")\"",
-            "LLM_BACKEND=\"\(llmBackend)\"",
+            "STT_MODEL=\"\(sttModel)\"",
+            "STT_LANGUAGE=\"\(sttLanguage)\"",
+            "STT_CLEANUP=\"\(sttCleanup ? "on" : "off")\"",
+            "STT_AI_CLEANUP=\"\(sttAICleanup ? "on" : "off")\"",
+            "STT_CLEANUP_MODEL=\"\(sttCleanupModel)\"",
         ]
         try? (lines.joined(separator: "\n") + "\n")
             .write(toFile: configPath, atomically: true, encoding: .utf8)
-
-        // Persist custom voices to their own JSON file.
-        if let data = try? JSONEncoder().encode(customVoices) {
-            try? data.write(to: URL(fileURLWithPath: customVoicesPath), options: .atomic)
-        }
     }
 }
 
 // MARK: - Static data
-
-// ElevenLabs voices
-private let knownVoices: [(name: String, id: String)] = [
-    ("Lily — British, raspy",     "pFZP5JQG7iQjIQuC4Bku"),
-    ("Alice — British, confident","Xb7hH8MSUJpSbSDYk0k2"),
-    ("Rachel — calm",             "21m00Tcm4TlvDq8ikWAM"),
-    ("Adam — deep",               "pNInz6obpgDQGcFmaJgB"),
-    ("Domi — strong",             "AZnzlk1XvdvUeBnXmlld"),
-    ("Josh — young, deep",        "TxGEqnHWrfWFTfGW9XjX"),
-    ("Sam — raspy",               "yoZ06aMxZJJ28mfd3POQ"),
-]
 
 // Kokoro voices (curated English subset)
 private let kokoroVoices: [(name: String, id: String)] = [
@@ -210,37 +156,28 @@ private func blendSummary(_ spec: String) -> String {
         .joined(separator: " \u{00B7} ")
 }
 
-private let knownModels: [(name: String, id: String)] = [
-    ("v3 — best quality",         "eleven_v3"),
-    ("Flash v2.5 — fastest",      "eleven_flash_v2_5"),
-    ("Turbo v2.5 — fast, ½ cost", "eleven_turbo_v2_5"),
-    ("Multilingual v2 — 29 langs","eleven_multilingual_v2"),
-]
-
-// ElevenLabs API accepts speed in [0.7, 1.2]
-private let elSpeedSteps: [(label: String, value: Double)] = [
-    ("0.7×", 0.7), ("0.85×", 0.85), ("1×", 1.0), ("1.1×", 1.1), ("1.2×", 1.2),
-]
-
 // Kokoro accepts a wider speed range
 private let localSpeedSteps: [(label: String, value: Double)] = [
     ("0.5×", 0.5), ("0.75×", 0.75), ("0.9×", 0.9), ("1×", 1.0), ("1.1×", 1.1), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0),
 ]
 
-private let stabilitySteps: [(label: String, value: Double)] = [
-    ("0.0 — expressive", 0.0), ("0.25", 0.25), ("0.5 — default", 0.5),
-    ("0.75", 0.75), ("1.0 — steady", 1.0),
+// Dictation models. Keys must match the registry in stt_server.py.
+private let sttModels: [(name: String, id: String)] = [
+    ("Parakeet v3 — best English/EU",          "parakeet-v3"),
+    ("Parakeet v2 — English only",             "parakeet-v2"),
+    ("Whisper large-v3 — multilingual",        "whisper-large-v3"),
+    ("Whisper large-v3-turbo — multilingual",  "whisper-large-v3-turbo"),
 ]
 
-private let similaritySteps: [(label: String, value: Double)] = [
-    ("0.0 — low", 0.0), ("0.25", 0.25), ("0.5", 0.5),
-    ("0.75 — default", 0.75), ("1.0 — high", 1.0),
+private let sttLanguages: [(name: String, id: String)] = [
+    ("English", "en"),
+    ("Auto-detect (Whisper)", "auto"),
 ]
 
-private let styleSteps: [(label: String, value: Double)] = [
-    ("0.0 — none (default)", 0.0), ("0.25", 0.25), ("0.5", 0.5),
-    ("0.75", 0.75), ("1.0 — max", 1.0),
-]
+private func sttCleanupModelShortName() -> String {
+    let cfg = Config.load()
+    return cfg.sttCleanupModel.split(separator: "/").last.map(String.init) ?? cfg.sttCleanupModel
+}
 
 // MARK: - CoreAudio mute check (in-process, microseconds)
 
@@ -298,6 +235,12 @@ private let kHotkeyCode: Int64 = 44
 // (see pauseHotkeyArmed) — nbsp still works normally whenever Quoth is idle.
 private let kPauseKeyCode: Int64 = 49
 
+// Dictation hotkey: hold ⌥⇧' (keycode 39 = apostrophe on ANSI).  keyDown starts
+// recording, keyUp stops and transcribes.  Tracked across the tap so releasing
+// the modifiers before the key still ends the recording.
+private let kDictateKeyCode: Int64 = 39
+private var dictateHotkeyHeld = false
+
 // Module-level tap reference so the C callback can re-enable it after a timeout.
 private var globalTap: CFMachPort?
 // Weak ref so the C callback can update the menu bar icon.
@@ -341,13 +284,14 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         return Unmanaged.passRetained(event)
     }
 
-    guard type == .keyDown else { return Unmanaged.passRetained(event) }
+    guard type == .keyDown || type == .keyUp else { return Unmanaged.passRetained(event) }
 
+    let isDown = (type == .keyDown)
     let code  = event.getIntegerValueField(.keyboardEventKeycode)
     let flags = event.flags.intersection([.maskAlternate, .maskShift, .maskControl, .maskCommand])
 
-    // ⌥⇧/ — speak the selection / stop.
-    if code == kHotkeyCode, flags == [.maskAlternate, .maskShift] {
+    // ⌥⇧/ — speak the selection / stop (keyDown only).
+    if isDown, code == kHotkeyCode, flags == [.maskAlternate, .maskShift] {
         // Fire on a background thread — never block the event tap.
         DispatchQueue.global(qos: .userInitiated).async {
             appDelegateRef?.handleHotkey()
@@ -355,9 +299,31 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         return nil  // consume the keystroke
     }
 
+    // ⌥⇧' — hold to dictate.  keyDown with the chord starts; keyUp of the key
+    // stops (even if the modifiers were released first).
+    if code == kDictateKeyCode {
+        if isDown, flags == [.maskAlternate, .maskShift] {
+            dictateHotkeyHeld = true
+            // Ignore auto-repeat so holding the key doesn't restart recording.
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    appDelegateRef?.handleDictateKeyDown()
+                }
+            }
+            return nil  // consume the keystroke
+        }
+        if !isDown, dictateHotkeyHeld {
+            dictateHotkeyHeld = false
+            DispatchQueue.global(qos: .userInitiated).async {
+                appDelegateRef?.handleDictateKeyUp()
+            }
+            return nil  // consume the key-up too
+        }
+    }
+
     // ⌥Space — pause/resume.  Only swallowed while playback is active so it
     // still inserts a non-breaking space at all other times.
-    if code == kPauseKeyCode, flags == [.maskAlternate], pauseHotkeyArmed {
+    if isDown, code == kPauseKeyCode, flags == [.maskAlternate], pauseHotkeyArmed {
         // Ignore auto-repeat so holding the key doesn't rapidly flip pause state.
         if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
             DispatchQueue.global(qos: .userInitiated).async {
@@ -398,17 +364,14 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     private var respeakTimer: Timer?
     private let speakLock = NSLock()
 
-    // Credits cache (fetched from ElevenLabs API)
-    private var cachedCredits: (used: Int, limit: Int, fetchedAt: Date)?
-
     // TTS daemon process (managed mode — started by this app)
     private var ttsDaemonProcess: Process?
 
-    // LLM cleanup daemon process (managed mode — started by this app)
-    private var llmDaemonProcess: Process?
-
     // Voice Mixer panel (retained while open)
     private var mixerController: VoiceMixerController?
+
+    // Dictation panel + STT daemon/socket (retained for the app's lifetime)
+    private var dictationController: DictationPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -422,8 +385,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             requestAccessibility()
         }
         updateTTSDaemon()
-        updateLLMDaemon()
-        fetchCredits()
 
         // Background update check shortly after launch (throttled to once/day;
         // silent unless a newer, non-skipped release is found).
@@ -437,7 +398,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     func applicationWillTerminate(_ notification: Notification) {
         killCurrentProcess()
         stopTTSDaemon()
-        stopLLMDaemon()
+        dictationController?.shutdown()
     }
 
     // On first launch (and after an app update) copy the bundled helper scripts
@@ -456,8 +417,9 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
         try? FileManager.default.createDirectory(
             atPath: binDir, withIntermediateDirectories: true, attributes: nil)
-        let scripts = ["speak.sh", "normalize.py", "tts_server.py", "llm_clean.py",
-                       "llm_server.py", "install-local.sh", "quoth-audio"]
+        let scripts = ["speak.sh", "normalize.py", "tts_server.py",
+                       "stt_server.py", "stt_clean.py",
+                       "install-local.sh", "quoth-audio"]
         for name in scripts {
             let src = (res as NSString).appendingPathComponent(name)
             let dst = (binDir as NSString).appendingPathComponent(name)
@@ -469,28 +431,23 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }
         try? version.write(toFile: stamp, atomically: true, encoding: .utf8)
 
-        // Seed a default (cloud-first) config so the app works before the user
-        // opts into local TTS.  Local TTS / AI cleanup download on demand.
+        // Seed a default config so the app has settings before the user
+        // installs local TTS.  Models download on demand.
         if !FileManager.default.fileExists(atPath: configPath) {
             Config().save()
         }
     }
 
-    // Re-read config every time the menu opens so we pick up changes from
-    // speak.sh (e.g. when the 429 handler installs local TTS and updates the
-    // config file).
+    // Re-read config every time the menu opens so we pick up external edits.
     func menuWillOpen(_ menu: NSMenu) {
         let fresh = Config.load()
-        if fresh.backendsInstalled != config.backendsInstalled ||
-           fresh.ttsBackend != config.ttsBackend ||
-           fresh.llmCleanup != config.llmCleanup ||
-           fresh.llmBackend != config.llmBackend {
+        if fresh.localVoice != config.localVoice ||
+           fresh.localSpeed != config.localSpeed ||
+           fresh.sentencePause != config.sentencePause {
             config = fresh
             rebuildMenu()
             updateTTSDaemon()
-            updateLLMDaemon()
         }
-        fetchCredits()
 
         // Refresh progress now and keep it live while the menu stays open.
         // .common mode is required so the timer fires during menu event-tracking
@@ -639,7 +596,8 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         guard AXIsProcessTrusted() else { return }
         guard globalTap == nil else { return }  // already installed
 
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue) |
+                   CGEventMask(1 << CGEventType.keyUp.rawValue)
         let tap  = CGEvent.tapCreate(
             tap:              .cgSessionEventTap,
             place:            .headInsertEventTap,
@@ -776,8 +734,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
     // MARK: - TTS daemon lifecycle
 
     private var needsDaemon: Bool {
-        let b = config.ttsBackend
-        return (b == "local" || b == "auto") && isLocalInstalled
+        isLocalInstalled
     }
 
     private var venvPythonPath: String {
@@ -829,62 +786,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             startTTSDaemon()
         } else {
             stopTTSDaemon()
-        }
-    }
-
-    // MARK: - LLM cleanup daemon lifecycle
-
-    // The LLM daemon is needed only when the cleanup pass is on, the backend is
-    // the on-device MLX model, and the local venv (which provides mlx-lm) exists.
-    // The ollama backend talks HTTP directly from speak.sh and needs no daemon.
-    private var needsLLMDaemon: Bool {
-        config.llmCleanup && config.llmBackend == "local" && isLocalInstalled
-    }
-
-    private var llmServerPath: String {
-        ((speakPath as NSString).deletingLastPathComponent as NSString)
-            .appendingPathComponent("llm_server.py")
-    }
-
-    private func startLLMDaemon() {
-        guard needsLLMDaemon else { return }
-        if let existing = llmDaemonProcess, existing.isRunning { return }
-
-        let python = venvPythonPath
-        let server = llmServerPath
-
-        guard FileManager.default.isExecutableFile(atPath: python),
-              FileManager.default.fileExists(atPath: server) else { return }
-
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: python)
-        task.arguments = [server, "--managed"]
-        task.standardInput = FileHandle.nullDevice
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-
-        do {
-            try task.run()
-            llmDaemonProcess = task
-        } catch {
-            // Daemon failed to start — speak.sh falls back to a cold one-shot.
-        }
-    }
-
-    private func stopLLMDaemon() {
-        guard let process = llmDaemonProcess, process.isRunning else {
-            llmDaemonProcess = nil
-            return
-        }
-        process.terminate()  // sends SIGTERM → daemon cleans up and exits
-        llmDaemonProcess = nil
-    }
-
-    private func updateLLMDaemon() {
-        if needsLLMDaemon {
-            startLLMDaemon()
-        } else {
-            stopLLMDaemon()
         }
     }
 
@@ -1061,43 +962,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }
     }
 
-    // MARK: - Keychain helpers
-
-    private func readAPIKey() -> String? {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["find-generic-password", "-a", "quoth", "-s", "quoth-api-key", "-w"]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
-        do { try task.run() } catch { return nil }
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let key = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (key?.isEmpty ?? true) ? nil : key
-    }
-
-    private func saveAPIKey(_ key: String) {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["add-generic-password", "-a", "quoth", "-s", "quoth-api-key", "-w", key, "-U"]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        try? task.run()
-        task.waitUntilExit()
-    }
-
-    private func deleteAPIKey() {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        task.arguments = ["delete-generic-password", "-a", "quoth", "-s", "quoth-api-key"]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        try? task.run()
-        task.waitUntilExit()
-    }
-
     // MARK: - Menu
 
     private func rebuildMenu() {
@@ -1131,37 +995,18 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         menu.addItem(stopItem)
         menu.addItem(.separator())
 
-        // Backend submenu — always visible so users can discover and switch
-        menu.addItem(submenuItem("Backend", items: buildBackendItems()))
+        // ── Dictation ──
+        let dictateItem = NSMenuItem(
+            title:  "Dictate\u{2026}   (hold ⌥⇧')",
+            action: #selector(openDictationPanel),
+            keyEquivalent: "")
+        dictateItem.target = self
+        menu.addItem(dictateItem)
+        menu.addItem(submenuItem("Dictation", items: buildDictationItems()))
         menu.addItem(.separator())
 
-        let showEl      = config.ttsBackend == "auto" || config.ttsBackend == "elevenlabs"
-        let showLocal   = config.ttsBackend == "local" ||
-                          (config.ttsBackend == "auto" && isLocalInstalled)
-        let showHeaders = showEl && showLocal
-
-        // ── ElevenLabs section ──
-        if showEl {
-            if showHeaders { menu.addItem(hintItem("ElevenLabs")) }
-            menu.addItem(submenuItem("Voice", items: buildVoiceItems()))
-            menu.addItem(submenuItem("Speed", items: buildElSpeedItems()))
-            menu.addItem(submenuItem("Model", items: buildModelItems()))
-            menu.addItem(submenuItem("Stability", items: buildStabilityItems()))
-            menu.addItem(submenuItem("Similarity", items: buildSimilarityItems()))
-            menu.addItem(submenuItem("Style", items: buildStyleItems()))
-            let boost = NSMenuItem(
-                title:  "Speaker Boost",
-                action: #selector(toggleSpeakerBoost),
-                keyEquivalent: "")
-            boost.target = self
-            boost.state = config.useSpeakerBoost ? .on : .off
-            menu.addItem(boost)
-            menu.addItem(.separator())
-        }
-
-        // ── Local (Kokoro) section ──
-        if showLocal {
-            if showHeaders { menu.addItem(hintItem("Local (Kokoro)")) }
+        // ── Local (Kokoro) ──
+        if isLocalInstalled {
             // The mixer sets any single voice (a slider at 100%) or a blend, so
             // it replaces the per-voice picker entirely for Kokoro.
             menu.addItem(hintItem("Voice: \(localVoiceLabel())"))
@@ -1171,50 +1016,24 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             menu.addItem(mixItem)
             menu.addItem(submenuItem("Speed", items: buildLocalSpeedItems()))
             menu.addItem(.separator())
-        }
 
-        // Sentence Pause — playback-level setting, applies to all backends
-        let pauseItem = NSMenuItem(
-            title:  "Sentence Pause: \(config.sentencePause) ms",
-            action: #selector(editSentencePause),
-            keyEquivalent: "")
-        pauseItem.target = self
-        menu.addItem(pauseItem)
-        menu.addItem(.separator())
-
-        // AI Cleanup — optional LLM pass that rewrites text to read more
-        // naturally before speaking.  Needs the local venv (provides mlx-lm).
-        if isLocalInstalled {
-            let llmItem = NSMenuItem(
-                title:  "AI Cleanup",
-                action: #selector(toggleLLMCleanup),
+            // Sentence Pause — playback-level setting
+            let pauseItem = NSMenuItem(
+                title:  "Sentence Pause: \(config.sentencePause) ms",
+                action: #selector(editSentencePause),
                 keyEquivalent: "")
-            llmItem.target = self
-            llmItem.state = config.llmCleanup ? .on : .off
-            llmItem.toolTip = "Rewrite text with a local AI model so it reads "
-                + "more naturally before speaking (runs after normalization)."
-            menu.addItem(llmItem)
+            pauseItem.target = self
+            menu.addItem(pauseItem)
+            menu.addItem(.separator())
+        } else {
+            let installItem = NSMenuItem(
+                title:  "Install Local TTS\u{2026}",
+                action: #selector(installLocalTTS),
+                keyEquivalent: "")
+            installItem.target = self
+            menu.addItem(installItem)
             menu.addItem(.separator())
         }
-
-        // API Key + Credits — when ElevenLabs is active
-        if showEl {
-            // Credits display (hidden until successfully fetched)
-            let creditsItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            creditsItem.tag = 999
-            creditsItem.isEnabled = false
-            creditsItem.isHidden = true
-            menu.addItem(creditsItem)
-
-            let apiItem = NSMenuItem(
-                title:  "API Key\u{2026}",
-                action: #selector(manageAPIKey),
-                keyEquivalent: "")
-            apiItem.target = self
-            menu.addItem(apiItem)
-        }
-
-        menu.addItem(.separator())
 
         // ── Updates ──
         menu.addItem(hintItem("Quoth \(currentVersion)"))
@@ -1236,7 +1055,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
         if !AXIsProcessTrusted() {
             let warn = NSMenuItem(
-                title:          "⚠️  Enable Accessibility for ⌥⇧/ & ⌥Space",
+                title:          "⚠️  Enable Accessibility for ⌥⇧/ & ⌥⇧'",
                 action:         #selector(requestAccessibility),
                 keyEquivalent:  "")
             warn.target = self
@@ -1254,76 +1073,21 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         updateUpdateMenuItem()
     }
 
-    // MARK: Menu builders
-
-    private func buildBackendItems() -> [NSMenuItem] {
-        [
-            item("Auto", #selector(pickBackend(_:)),
-                 repr: "auto", on: config.ttsBackend == "auto"),
-            item("ElevenLabs", #selector(pickBackend(_:)),
-                 repr: "elevenlabs", on: config.ttsBackend == "elevenlabs"),
-            item("Local (Kokoro)", #selector(pickBackend(_:)),
-                 repr: "local", on: config.ttsBackend == "local"),
+    private func buildDictationItems() -> [NSMenuItem] {
+        let models = sttModels.map { m in
+            item(m.name, #selector(pickSTTModel(_:)), repr: m.id, on: m.id == config.sttModel)
+        }
+        let languages = sttLanguages.map { l in
+            item(l.name, #selector(pickSTTLanguage(_:)), repr: l.id, on: l.id == config.sttLanguage)
+        }
+        return [
+            submenuItem("Model", items: models),
+            submenuItem("Language", items: languages),
+            .separator(),
+            item("Filler Cleanup", #selector(toggleSTTCleanup), repr: "", on: config.sttCleanup),
+            item("Dictation AI Cleanup", #selector(toggleSTTLLMCleanup), repr: "", on: config.sttAICleanup),
+            hintItem("AI model: \(sttCleanupModelShortName())"),
         ]
-    }
-
-    private func buildVoiceItems() -> [NSMenuItem] {
-        var items = knownVoices.map { v in
-            item(v.name, #selector(pickVoice(_:)), repr: v.id, on: v.id == config.voiceId)
-        }
-
-        // User-added custom voices — selectable like presets (reuse pickVoice).
-        if !config.customVoices.isEmpty {
-            items.append(.separator())
-            for v in config.customVoices {
-                items.append(item(v.name, #selector(pickVoice(_:)),
-                                  repr: v.id, on: v.id == config.voiceId))
-            }
-        }
-
-        // An active voice that is neither a preset nor a saved custom voice
-        // (e.g. set via the ELEVENLABS_VOICE_ID env var or an older config).
-        let isKnown = knownVoices.contains         { $0.id == config.voiceId }
-        let isSaved = config.customVoices.contains { $0.id == config.voiceId }
-        if !isKnown && !isSaved {
-            items.append(.separator())
-            items.append(item("Custom: \(config.voiceId)", #selector(pickVoice(_:)),
-                              repr: config.voiceId, on: true))
-        }
-
-        items.append(.separator())
-        items.append(item("Add Custom Voice\u{2026}", #selector(addCustomVoice), repr: "", on: false))
-        if !config.customVoices.isEmpty {
-            items.append(submenuItem("Remove Custom Voice", items: buildRemoveCustomVoiceItems()))
-        }
-        return items
-    }
-
-    private func buildRemoveCustomVoiceItems() -> [NSMenuItem] {
-        config.customVoices.map { v in
-            item(v.name, #selector(removeCustomVoice(_:)), repr: v.id, on: false)
-        }
-    }
-
-    // Friendly current-voice label for the menu: a single voice's short name
-    // ("Eric") or a blend summary ("Eric 70% · Heart 30%").
-    private func localVoiceLabel() -> String {
-        isBlendSpec(config.localVoice)
-            ? blendSummary(config.localVoice)
-            : kokoroShortName(config.localVoice)
-    }
-
-    private func buildModelItems() -> [NSMenuItem] {
-        knownModels.map { m in
-            item(m.name, #selector(pickModel(_:)), repr: m.id, on: m.id == config.modelId)
-        }
-    }
-
-    private func buildElSpeedItems() -> [NSMenuItem] {
-        elSpeedSteps.map { s in
-            item(s.label, #selector(pickSpeed(_:)),
-                 repr: String(s.value), on: abs(s.value - config.speed) < 0.01)
-        }
     }
 
     private func buildLocalSpeedItems() -> [NSMenuItem] {
@@ -1333,31 +1097,12 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }
     }
 
-    private func buildStabilityItems() -> [NSMenuItem] {
-        var items = [hintItem("Lower = expressive · Higher = steady"), .separator()]
-        items += stabilitySteps.map { s in
-            item(s.label, #selector(pickStability(_:)),
-                 repr: String(s.value), on: abs(s.value - config.stability) < 0.01)
-        }
-        return items
-    }
-
-    private func buildSimilarityItems() -> [NSMenuItem] {
-        var items = [hintItem("How closely output matches the original voice"), .separator()]
-        items += similaritySteps.map { s in
-            item(s.label, #selector(pickSimilarity(_:)),
-                 repr: String(s.value), on: abs(s.value - config.similarityBoost) < 0.01)
-        }
-        return items
-    }
-
-    private func buildStyleItems() -> [NSMenuItem] {
-        var items = [hintItem("Amplifies characteristic delivery · adds latency"), .separator()]
-        items += styleSteps.map { s in
-            item(s.label, #selector(pickStyle(_:)),
-                 repr: String(s.value), on: abs(s.value - config.style) < 0.01)
-        }
-        return items
+    // Friendly current-voice label for the menu: a single voice's short name
+    // ("Eric") or a blend summary ("Eric 70% · Heart 30%").
+    private func localVoiceLabel() -> String {
+        isBlendSpec(config.localVoice)
+            ? blendSummary(config.localVoice)
+            : kokoroShortName(config.localVoice)
     }
 
     // MARK: Helpers
@@ -1385,7 +1130,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         return parent
     }
 
-    // MARK: Backend setup helpers
+    // MARK: Local TTS setup helpers
 
     private var isAppleSilicon: Bool {
         var sysinfo = utsname()
@@ -1397,8 +1142,19 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         }.hasPrefix("arm64")
     }
 
+    /// Local TTS/STT is installed when the shared venv exists and actually
+    /// contains mlx_audio (an interrupted pip install can leave a bare venv).
     private var isLocalInstalled: Bool {
-        config.backendsInstalled == "local" || config.backendsInstalled == "both"
+        let venv = (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/quoth/venv")
+        guard FileManager.default.isExecutableFile(atPath: venv + "/bin/python3") else { return false }
+        let lib = venv + "/lib"
+        guard let dirs = try? FileManager.default.contentsOfDirectory(atPath: lib) else { return false }
+        for d in dirs where d.hasPrefix("python") {
+            if FileManager.default.fileExists(atPath: lib + "/" + d + "/site-packages/mlx_audio") {
+                return true
+            }
+        }
+        return false
     }
 
     private var installLocalPath: String {
@@ -1412,7 +1168,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             NSApp.activate(ignoringOtherApps: true)
             let a = NSAlert()
             a.messageText = "Apple Silicon Required"
-            a.informativeText = "Local TTS (Kokoro) requires an Apple Silicon Mac (M1 or later)."
+            a.informativeText = "Quoth's local TTS and dictation require an Apple Silicon Mac (M1 or later)."
             a.alertStyle = .warning
             a.addButton(withTitle: "OK")
             a.runModal()
@@ -1421,16 +1177,15 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Install Local TTS"
-        alert.informativeText = "This will install mlx-audio and download the Kokoro voice model (~350 MB)."
+        alert.informativeText = "This will install mlx-audio (Kokoro TTS and dictation engines) and download the Kokoro voice model (~350 MB). Dictation models download on first use."
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: skipLabel)
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    /// Run install-local.sh in background. On success, reload config, set
-    /// desiredBackend (because install-local.sh forces TTS_BACKEND="local"),
-    /// and rebuild the menu.
-    private func runInstallLocal(desiredBackend: String, completion: @escaping (Bool) -> Void) {
+    /// Run install-local.sh in background. On success, reload config and rebuild
+    /// the menu.
+    private func runInstallLocal(completion: @escaping (Bool) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -1446,8 +1201,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             DispatchQueue.main.async { [self] in
                 if success {
                     config = Config.load()
-                    config.ttsBackend = desiredBackend
-                    config.save()
                     rebuildMenu()
                 }
                 completion(success)
@@ -1472,83 +1225,12 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
 
     // MARK: Actions
 
-    @objc private func pickBackend(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-
-        if id == "elevenlabs" {
-            // ElevenLabs requires an API key
-            if readAPIKey() == nil {
-                if !showAPIKeyDialog(forBackendSwitch: true) { return }
-            }
-        } else if id == "local" {
-            // Local requires mlx-audio installed
-            if !isLocalInstalled {
-                if !offerLocalInstall(skipLabel: "Cancel") { return }
-                // User accepted — install in background, switch now
-                config.ttsBackend = id
-                config.save()
-                rebuildMenu()
-                scheduleRespeak()
-                runInstallLocal(desiredBackend: id) { [weak self] ok in
-                    self?.showInstallResult(success: ok)
-                    self?.updateTTSDaemon()
-                }
-                return
-            }
-        } else {
-            // auto — ensure at least one backend is available
-            let hasKey   = readAPIKey() != nil
-            let hasLocal = isLocalInstalled
-
-            if !hasKey && !hasLocal {
-                // Neither ready — need at least one
-                if !showAPIKeyDialog(forBackendSwitch: true) {
-                    // Skipped API key — try local install
-                    if offerLocalInstall(skipLabel: "Cancel") {
-                        config.ttsBackend = id
-                        config.save()
-                        rebuildMenu()
-                        runInstallLocal(desiredBackend: id) { [weak self] ok in
-                            self?.showInstallResult(success: ok)
-                            self?.updateTTSDaemon()
-                        }
-                        return
-                    }
-                    return  // both skipped — don't switch
-                }
-            } else if !hasKey {
-                // Has local, missing API key — soft prompt (Skip is fine)
-                showAPIKeyDialog(forBackendSwitch: true, optional: true)
-            } else if !hasLocal {
-                // Has API key, missing local — offer install (Not Now is fine)
-                if offerLocalInstall(skipLabel: "Not Now") {
-                    config.ttsBackend = id
-                    config.save()
-                    rebuildMenu()
-                    scheduleRespeak()
-                    runInstallLocal(desiredBackend: id) { [weak self] ok in
-                        self?.showInstallResult(success: ok)
-                        self?.updateTTSDaemon()
-                    }
-                    return
-                }
-                // User chose "Not Now" — auto degrades to ElevenLabs-only
-            }
+    @objc private func installLocalTTS() {
+        guard offerLocalInstall() else { return }
+        runInstallLocal { [weak self] ok in
+            self?.showInstallResult(success: ok)
+            self?.updateTTSDaemon()
         }
-
-        config.ttsBackend = id
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-        updateTTSDaemon()
-    }
-
-    @objc private func pickVoice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        config.voiceId = id
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
     }
 
     @objc private func openVoiceMixer() {
@@ -1563,9 +1245,7 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
                 self?.runSpeak(
                     withText: "The quick brown fox jumps over the lazy dog. "
                         + "How does this blend sound to you?",
-                    extraEnv: ["TTS_BACKEND": "local",
-                               "LOCAL_VOICE": spec,
-                               "LLM_CLEANUP": "off",
+                    extraEnv: ["LOCAL_VOICE": spec,
                                "QUOTH_PREVIEW": "1"])
             },
             onSave: { [weak self] spec in
@@ -1584,76 +1264,6 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
             })
         mixerController = mixer
         mixer.show()
-    }
-
-    @objc private func addCustomVoice() {
-        NSApp.setActivationPolicy(.regular)
-        defer { NSApp.setActivationPolicy(.accessory) }
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = "Add Custom Voice"
-        alert.informativeText = "Enter a name and a voice ID from elevenlabs.io/voice-library."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-
-        // Two stacked fields (name on top, ID below). EditableTextField so ⌘V works.
-        let nameField = EditableTextField(frame: NSRect(x: 0, y: 30, width: 320, height: 22))
-        nameField.placeholderString = "Name (e.g. Antoni)"
-        let idField = EditableTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 22))
-        idField.placeholderString = "Voice ID (e.g. pFZP5JQG7iQjIQuC4Bku)"
-
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 52))
-        container.addSubview(nameField)
-        container.addSubview(idField)
-        nameField.nextKeyView = idField
-        alert.accessoryView = container
-        alert.window.initialFirstResponder = nameField
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let id = idField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !id.isEmpty else { return }
-        var name = nameField.stringValue.trimmingCharacters(in: .whitespaces)
-        if name.isEmpty { name = id }
-
-        // Update the name if this ID already exists, otherwise append.
-        if let idx = config.customVoices.firstIndex(where: { $0.id == id }) {
-            config.customVoices[idx].name = name
-        } else {
-            config.customVoices.append(CustomVoice(name: name, id: id))
-        }
-        config.voiceId = id
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func removeCustomVoice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        config.customVoices.removeAll { $0.id == id }
-        // If the removed voice was active, fall back to the default preset.
-        if config.voiceId == id {
-            config.voiceId = knownVoices.first?.id ?? "pFZP5JQG7iQjIQuC4Bku"
-        }
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func pickModel(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        config.modelId = id
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func pickSpeed(_ sender: NSMenuItem) {
-        guard let str = sender.representedObject as? String,
-              let val = Double(str) else { return }
-        config.speed = val
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
     }
 
     @objc private func pickLocalSpeed(_ sender: NSMenuItem) {
@@ -1688,88 +1298,67 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         scheduleRespeak()
     }
 
-    @objc private func pickStability(_ sender: NSMenuItem) {
-        guard let str = sender.representedObject as? String,
-              let val = Double(str) else { return }
-        config.stability = val
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
+    // MARK: Dictation actions
 
-    @objc private func pickSimilarity(_ sender: NSMenuItem) {
-        guard let str = sender.representedObject as? String,
-              let val = Double(str) else { return }
-        config.similarityBoost = val
+    @objc private func pickSTTModel(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        config.sttModel = id
         config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func pickStyle(_ sender: NSMenuItem) {
-        guard let str = sender.representedObject as? String,
-              let val = Double(str) else { return }
-        config.style = val
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func toggleSpeakerBoost() {
-        config.useSpeakerBoost.toggle()
-        config.save()
-        rebuildMenu()
-        scheduleRespeak()
-    }
-
-    @objc private func toggleLLMCleanup() {
-        config.llmCleanup.toggle()
-        config.save()
-        updateLLMDaemon()   // start/stop the warm model daemon to match
         rebuildMenu()
     }
 
-    // MARK: - Credits Display
+    @objc private func pickSTTLanguage(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        config.sttLanguage = id
+        config.save()
+        rebuildMenu()
+    }
 
-    private func fetchCredits() {
-        guard config.ttsBackend == "auto" || config.ttsBackend == "elevenlabs" else { return }
-        guard let key = readAPIKey(), !key.isEmpty else { return }
+    @objc private func toggleSTTCleanup() {
+        config.sttCleanup.toggle()
+        config.save()
+        rebuildMenu()
+    }
 
-        // Use cache if fresh (< 60s old)
-        if let cached = cachedCredits, Date().timeIntervalSince(cached.fetchedAt) < 60 {
-            updateCreditsMenuItem(used: cached.used, limit: cached.limit)
-            return
+    @objc private func toggleSTTLLMCleanup() {
+        config.sttAICleanup.toggle()
+        config.save()
+        rebuildMenu()
+    }
+
+    @objc private func openDictationPanel() {
+        showDictationPanel(startRecording: false)
+    }
+
+    /// ⌥⇧' pressed — open the panel and start listening.
+    func handleDictateKeyDown() {
+        showDictationPanel(startRecording: true)
+    }
+
+    /// ⌥⇧' released — stop listening and transcribe.
+    func handleDictateKeyUp() {
+        DispatchQueue.main.async { [weak self] in
+            self?.dictationController?.finishRecording()
         }
-
-        guard let url = URL(string: "https://api.elevenlabs.io/v1/user/subscription") else { return }
-        var request = URLRequest(url: url)
-        request.setValue(key, forHTTPHeaderField: "xi-api-key")
-
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let data = data, error == nil,
-                  let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let used = json["character_count"] as? Int,
-                  let limit = json["character_limit"] as? Int else { return }
-
-            self?.cachedCredits = (used: used, limit: limit, fetchedAt: Date())
-
-            DispatchQueue.main.async {
-                self?.updateCreditsMenuItem(used: used, limit: limit)
-            }
-        }.resume()
     }
 
-    private func updateCreditsMenuItem(used: Int, limit: Int) {
-        guard let menu = statusItem.menu,
-              let creditsItem = menu.item(withTag: 999) else { return }
-        let fmt = NumberFormatter()
-        fmt.numberStyle = .decimal
-        let remaining = max(limit - used, 0)
-        let rStr = fmt.string(from: NSNumber(value: remaining)) ?? "\(remaining)"
-        let lStr = fmt.string(from: NSNumber(value: limit)) ?? "\(limit)"
-        creditsItem.title = "Credits: \(rStr) / \(lStr)"
-        creditsItem.isHidden = false
+    private func showDictationPanel(startRecording: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.dictationController == nil {
+                self.dictationController = DictationPanelController(
+                    configProvider: { [weak self] in self?.config ?? Config() })
+            }
+            self.dictationController?.show()
+            if startRecording {
+                // Stop any reading first so the microphone does not pick up Quoth.
+                self.speakLock.lock()
+                let speaking = self.isSpeakingFlag
+                self.speakLock.unlock()
+                if speaking { self.stopSpeaking() }
+                self.dictationController?.startRecording()
+            }
+        }
     }
 
     // MARK: - Playback progress / pause menu items
@@ -2139,123 +1728,849 @@ private let hotkeyCallback: CGEventTapCallBack = { _, type, event, _ in
         updaterHUDLabel = nil
     }
 
-    // MARK: - API Key Management
+}
 
-    @objc private func manageAPIKey() {
-        showAPIKeyDialog(forBackendSwitch: false)
+// MARK: - Dictation panel
+
+/// A non-activating panel that can still become key, so its text box accepts
+/// typing/editing without activating Quoth — the app you were in stays the
+/// paste target.
+final class DictationPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Editable text view for the dictation panel.  Routes editing shortcuts
+/// through the responder chain (Quoth is an accessory app with no Edit menu),
+/// and maps ⏎ to Paste, ⌥⏎ to Copy, ⇧⏎ to a newline, Esc to cancel/dismiss.
+final class DictationTextView: NSTextView {
+    var onReturn: ((_ copyOnly: Bool) -> Void)?
+    var onEscape: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "x": if NSApp.sendAction(#selector(NSText.cut(_:)),    to: nil, from: self) { return true }
+            case "c": if NSApp.sendAction(#selector(NSText.copy(_:)),   to: nil, from: self) { return true }
+            case "v": if NSApp.sendAction(#selector(NSText.paste(_:)),  to: nil, from: self) { return true }
+            case "a": if NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: self) { return true }
+            case "z": if NSApp.sendAction(Selector(("undo:")),          to: nil, from: self) { return true }
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
-    /// Validate an API key by calling /v1/user/subscription.
-    /// Returns nil on success, or an error message on failure.
-    private func validateAPIKey(_ key: String) -> String? {
-        guard let url = URL(string: "https://api.elevenlabs.io/v1/user/subscription") else {
-            return "Could not build request URL."
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if event.keyCode == 36 {                    // Return
+            if mods == .option { onReturn?(true); return }   // ⌥⏎ — copy only
+            if mods.isEmpty { onReturn?(false); return }     // ⏎  — paste
+            // ⇧⏎ falls through to NSTextView (inserts a newline)
         }
-        var request = URLRequest(url: url)
-        request.setValue(key, forHTTPHeaderField: "xi-api-key")
-        request.timeoutInterval = 10
+        if event.keyCode == 53 {                    // Esc
+            onEscape?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
 
-        var result: String? = "Could not reach ElevenLabs. Check your internet connection."
-        let sem = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            defer { sem.signal() }
-            if error != nil {
-                result = "Could not reach ElevenLabs. Check your internet connection."
-                return
-            }
-            guard let http = response as? HTTPURLResponse else {
-                result = "Unexpected response from ElevenLabs."
-                return
-            }
-            switch http.statusCode {
-            case 200:
-                result = nil
-            case 401:
-                result = "Invalid API key. Check that you copied the full key."
-            case 403:
-                result = "This key is missing required permissions.\nEnable Text-to-Speech and User Read at elevenlabs.io."
-            default:
-                result = "ElevenLabs returned HTTP \(http.statusCode). Try again later."
-            }
-        }.resume()
-        sem.wait()
-        return result
+/// Pasteboard data provider: fires `onRead` when the target app actually pulls
+/// the string off the pasteboard (our paste read receipt).
+final class PasteboardPromise: NSObject, NSPasteboardItemDataProvider {
+    let text: String
+    var onRead: (() -> Void)?
+
+    init(text: String) {
+        self.text = text
+        super.init()
     }
 
-    @discardableResult
-    private func showAPIKeyDialog(forBackendSwitch: Bool, optional: Bool = false) -> Bool {
-        NSApp.setActivationPolicy(.regular)
-        defer { NSApp.setActivationPolicy(.accessory) }
-        NSApp.activate(ignoringOtherApps: true)
-        let existingKey = readAPIKey()
+    func pasteboard(_ pasteboard: NSPasteboard?,
+                    item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        pasteboard?.setString(text, forType: type)
+        onRead?()
+    }
+}
 
-        let skipTitle = optional ? "Skip" : "Cancel"
-        let baseMessage: String
-        let baseInfo: String
-        if optional {
-            baseMessage = "Add ElevenLabs API Key"
-            baseInfo = "Add your API key for cloud TTS.\nThe key needs Text-to-Speech and User Read permissions.\n\nWithout a key, Auto mode will use local TTS only."
-        } else if forBackendSwitch {
-            baseMessage = "ElevenLabs API Key Required"
-            baseInfo = "Enter your ElevenLabs API key to use the cloud backend.\nThe key needs Text-to-Speech and User Read permissions."
-        } else {
-            baseMessage = "ElevenLabs API Key"
-            baseInfo = "Enter or update your ElevenLabs API key.\nThe key needs Text-to-Speech and User Read permissions."
+/// Microphone capture via AVAudioEngine.  Emits mono float32 PCM chunks.
+final class DictationRecorder {
+    private let engine = AVAudioEngine()
+    private var running = false
+    var onChunk: ((Data, Double) -> Void)?
+    var onError: ((String) -> Void)?
+
+    static func requestPermission(completion: @escaping (Bool) -> Void) {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            completion(true)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .audio) { ok in
+                DispatchQueue.main.async { completion(ok) }
+            }
+        default:
+            completion(false)
         }
+    }
 
-        var errorMessage: String? = nil
-
-        while true {
-            let alert = NSAlert()
-            alert.messageText = baseMessage
-            if let err = errorMessage {
-                alert.informativeText = err + "\n\n" + baseInfo
-                alert.icon = NSImage(named: NSImage.cautionName)
-            } else {
-                alert.informativeText = baseInfo
-            }
-            alert.addButton(withTitle: "Save")
-            alert.addButton(withTitle: skipTitle)
-            if !forBackendSwitch && !optional && existingKey != nil && errorMessage == nil {
-                alert.addButton(withTitle: "Remove")
-            }
-
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 22))
-            if errorMessage == nil, let key = existingKey {
-                if key.count > 8 {
-                    let start = key.prefix(4)
-                    let end = key.suffix(4)
-                    field.placeholderString = "\(start)\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\(end)"
-                } else {
-                    field.placeholderString = "Current key set"
-                }
-            } else {
-                field.placeholderString = "Paste your API key here"
-            }
-            alert.accessoryView = field
-            alert.window.initialFirstResponder = field
-
-            let response = alert.runModal()
-
-            if response == .alertFirstButtonReturn {
-                let val = field.stringValue.trimmingCharacters(in: .whitespaces)
-                if val.isEmpty {
-                    if existingKey != nil { return true }
-                    errorMessage = "No key entered."
-                    continue
-                }
-                if let err = validateAPIKey(val) {
-                    errorMessage = err
-                    continue
-                }
-                saveAPIKey(val)
-                return true
-            } else if response == .alertThirdButtonReturn {
-                deleteAPIKey()
-                return false
-            }
+    func start() -> Bool {
+        guard !running else { return true }
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            onError?("No microphone input available.")
             return false
         }
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+            guard let self = self, let pcm = Self.monoFloat32(from: buffer) else { return }
+            self.onChunk?(pcm, format.sampleRate)
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+            running = true
+            return true
+        } catch {
+            input.removeTap(onBus: 0)
+            onError?("Could not start the microphone: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private static func monoFloat32(from buffer: AVAudioPCMBuffer) -> Data? {
+        let frames = Int(buffer.frameLength)
+        guard frames > 0, let channels = buffer.floatChannelData else { return nil }
+        let count = Int(buffer.format.channelCount)
+        var mono = [Float](repeating: 0, count: frames)
+        if count == 1 {
+            let src = channels[0]
+            for i in 0..<frames { mono[i] = src[i] }
+        } else {
+            let inv = 1.0 / Float(count)
+            for c in 0..<count {
+                let src = channels[c]
+                for i in 0..<frames { mono[i] += src[i] * inv }
+            }
+        }
+        return mono.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+}
+
+/// Newline-delimited JSON client for `stt_server.py` over a Unix socket.
+final class STTSocket {
+    private var fd: Int32 = -1
+    private let queue = DispatchQueue(label: "com.quoth.stt.socket")
+    private var readSource: DispatchSourceRead?
+    private var readBuffer = Data()
+    var onEvent: (([String: Any]) -> Void)?
+    var onDisconnect: ((String?) -> Void)?
+
+    var isConnected: Bool { fd >= 0 }
+
+    static var socketPath: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/quoth/stt.sock")
+    }
+
+    /// Blocking connect (call from a background queue).  Retries until timeout.
+    func connect(timeout: TimeInterval) -> Bool {
+        guard fd < 0 else { return true }
+        let path = STTSocket.socketPath
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let s = socket(AF_UNIX, SOCK_STREAM, 0)
+            if s >= 0 {
+                var addr = sockaddr_un()
+                addr.sun_family = sa_family_t(AF_UNIX)
+                let pathBytes = Array(path.utf8)
+                let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+                if pathBytes.count < maxLen {
+                    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+                        for (i, b) in pathBytes.enumerated() { raw[i] = b }
+                        raw[pathBytes.count] = 0
+                    }
+                    let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+                    let rc = withUnsafePointer(to: &addr) { ptr in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                            Darwin.connect(s, $0, len)
+                        }
+                    }
+                    if rc == 0 {
+                        fd = s
+                        readBuffer = Data()
+                        startReading()
+                        return true
+                    }
+                }
+                close(s)
+            }
+            usleep(100_000)
+        }
+        return false
+    }
+
+    private func startReading() {
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        source.setEventHandler { [weak self] in self?.drainReads() }
+        source.setCancelHandler { [weak self] in
+            guard let self = self else { return }
+            if self.fd >= 0 {
+                close(self.fd)
+                self.fd = -1
+            }
+        }
+        readSource = source
+        source.resume()
+    }
+
+    private func drainReads() {
+        guard fd >= 0 else { return }
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = read(fd, &buf, buf.count)
+        if n > 0 {
+            readBuffer.append(contentsOf: buf[0..<n])
+            while let nl = readBuffer.firstIndex(of: 0x0A) {
+                let lineData = readBuffer.subdata(in: readBuffer.startIndex..<nl)
+                readBuffer.removeSubrange(readBuffer.startIndex...nl)
+                if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
+                    DispatchQueue.main.async { [weak self] in self?.onEvent?(obj) }
+                }
+            }
+        } else if n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR) {
+            let src = readSource
+            readSource = nil
+            src?.cancel()
+            DispatchQueue.main.async { [weak self] in
+                self?.onDisconnect?("Transcription daemon closed the connection.")
+            }
+        }
+    }
+
+    func send(_ message: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+        var line = data
+        line.append(0x0A)
+        queue.async { [weak self] in
+            guard let self = self, self.fd >= 0 else { return }
+            line.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                while offset < raw.count {
+                    let n = write(self.fd, base.advanced(by: offset), raw.count - offset)
+                    if n > 0 {
+                        offset += n
+                    } else if n < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    func disconnect() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if let src = self.readSource {
+                self.readSource = nil
+                src.cancel()
+            } else if self.fd >= 0 {
+                close(self.fd)
+                self.fd = -1
+            }
+        }
+    }
+}
+
+/// Owns the dictation panel, microphone capture, STT socket, the managed
+/// `stt_server.py` process, live text rendering and paste delivery.
+final class DictationPanelController: NSWindowController, NSWindowDelegate {
+    private let configProvider: () -> Config
+    private let panel: DictationPanel
+    private let statusLabel = NSTextField(labelWithString: "")
+    private var textView: DictationTextView!
+    private let recordButton = NSButton(title: "Record", target: nil, action: nil)
+    private let cleanButton  = NSButton(title: "Clean Up", target: nil, action: nil)
+    private let copyButton   = NSButton(title: "Copy", target: nil, action: nil)
+    private let pasteButton  = NSButton(title: "Paste", target: nil, action: nil)
+    private let clearButton  = NSButton(title: "Clear", target: nil, action: nil)
+
+    private let recorder = DictationRecorder()
+    private var socket: STTSocket?
+    private var daemonProcess: Process?
+    private var targetApp: NSRunningApplication?
+    private var isRecording = false
+    private var awaitingFinal = false
+    private var pendingAction: PendingAction = .none
+    private var pasteGeneration = 0
+    private var savedPasteboard: [NSPasteboardItem]?
+    private var promise: PasteboardPromise?
+
+    private enum PendingAction { case none, afterFinal, manualClean }
+
+    private var venvPython: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent(".local/share/quoth/venv/bin/python3")
+    }
+
+    private var serverPath: String {
+        ((NSHomeDirectory() as NSString).appendingPathComponent(".local/bin") as NSString)
+            .appendingPathComponent("stt_server.py")
+    }
+
+    init(configProvider: @escaping () -> Config) {
+        self.configProvider = configProvider
+        let w: CGFloat = 560
+        let h: CGFloat = 300
+        panel = DictationPanel(
+            contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered, defer: false)
+        panel.title = "Dictation"
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        super.init(window: panel)
+        panel.delegate = self
+        buildUI(width: w, height: h)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not used") }
+
+    private func buildUI(width w: CGFloat, height h: CGFloat) {
+        guard let content = panel.contentView else { return }
+
+        statusLabel.frame = NSRect(x: 16, y: h - 30, width: w - 32, height: 18)
+        statusLabel.font = .systemFont(ofSize: 11)
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.autoresizingMask = [.width, .minYMargin]
+        statusLabel.stringValue = "Hold ⌥⇧' to talk, or press Record."
+        content.addSubview(statusLabel)
+
+        let scroll = NSScrollView(frame: NSRect(x: 16, y: 50, width: w - 32, height: h - 88))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .bezelBorder
+        scroll.autoresizingMask = [.width, .height]
+        content.addSubview(scroll)
+
+        textView = DictationTextView(frame: NSRect(x: 0, y: 0, width: w - 32, height: h - 88))
+        textView.isEditable = true
+        textView.isSelectable = true
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.font = .systemFont(ofSize: 14)
+        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                                  height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: w - 32,
+                                                       height: CGFloat.greatestFiniteMagnitude)
+        textView.onReturn = { [weak self] copyOnly in
+            if copyOnly { self?.copyOnly() } else { self?.pasteNow() }
+        }
+        textView.onEscape = { [weak self] in self?.escapePressed() }
+        scroll.documentView = textView
+
+        recordButton.frame = NSRect(x: 16, y: 12, width: 90, height: 28)
+        recordButton.bezelStyle = .rounded
+        recordButton.target = self
+        recordButton.action = #selector(recordPressed)
+        content.addSubview(recordButton)
+
+        cleanButton.frame = NSRect(x: 114, y: 12, width: 90, height: 28)
+        cleanButton.bezelStyle = .rounded
+        cleanButton.target = self
+        cleanButton.action = #selector(cleanUpPressed)
+        content.addSubview(cleanButton)
+
+        clearButton.frame = NSRect(x: 212, y: 12, width: 70, height: 28)
+        clearButton.bezelStyle = .rounded
+        clearButton.target = self
+        clearButton.action = #selector(clearPressed)
+        content.addSubview(clearButton)
+
+        copyButton.frame = NSRect(x: w - 190, y: 12, width: 80, height: 28)
+        copyButton.bezelStyle = .rounded
+        copyButton.target = self
+        copyButton.action = #selector(copyPressed)
+        copyButton.autoresizingMask = [.minXMargin]
+        content.addSubview(copyButton)
+
+        pasteButton.frame = NSRect(x: w - 104, y: 12, width: 88, height: 28)
+        pasteButton.bezelStyle = .rounded
+        pasteButton.target = self
+        pasteButton.action = #selector(pastePressed)
+        pasteButton.autoresizingMask = [.minXMargin]
+        content.addSubview(pasteButton)
+
+        refreshButtons()
+    }
+
+    func show() {
+        if panel.isVisible == false { panel.center() }
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        if textView.isEditable { panel.makeFirstResponder(textView) }
+        refreshButtons()
+    }
+
+    func shutdown() {
+        if isRecording { recorder.stop() }
+        isRecording = false
+        awaitingFinal = false
+        socket?.disconnect()
+        socket = nil
+        daemonProcess?.terminate()
+        daemonProcess = nil
+    }
+
+    // MARK: Recording lifecycle
+
+    func startRecording() {
+        guard !isRecording, !awaitingFinal, pendingAction == .none else { return }
+        guard FileManager.default.isExecutableFile(atPath: venvPython) else {
+            setStatus("Local TTS/STT is not installed. Choose Install Local TTS… from the menu.")
+            return
+        }
+        // Remember the app we're dictating into (the panel never activates Quoth).
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            targetApp = front
+        }
+        pendingAction = .none
+        isRecording = true
+        awaitingFinal = false
+        textView.isEditable = false
+        textView.textStorage?.setAttributedString(NSAttributedString())
+        setStatus("Requesting microphone…")
+        refreshButtons()
+        DictationRecorder.requestPermission { [weak self] ok in
+            guard let self = self else { return }
+            guard ok else {
+                self.isRecording = false
+                self.setStatus("Microphone access is denied. Enable Quoth in System Settings → Privacy & Security → Microphone.")
+                self.refreshButtons()
+                return
+            }
+            self.beginCapture()
+        }
+    }
+
+    private func beginCapture() {
+        setStatus("Starting…")
+        ensureConnected { [weak self] ok in
+            guard let self = self else { return }
+            guard ok, let sock = self.socket else {
+                self.isRecording = false
+                self.setStatus("Could not start the transcription daemon. Check ~/.local/share/quoth/stt.log.")
+                self.refreshButtons()
+                return
+            }
+            let cfg = self.configProvider()
+            sock.send(["cmd": "start",
+                       "model": cfg.sttModel,
+                       "language": cfg.sttLanguage,
+                       "clean_fillers": cfg.sttCleanup])
+            self.recorder.onChunk = { [weak self] data, sampleRate in
+                guard let self = self, self.isRecording else { return }
+                self.socket?.send(["cmd": "audio",
+                                   "pcm": data.base64EncodedString(),
+                                   "sample_rate": sampleRate])
+            }
+            self.recorder.onError = { [weak self] msg in
+                DispatchQueue.main.async { self?.setStatus(msg) }
+            }
+            guard self.recorder.start() else {
+                self.isRecording = false
+                self.refreshButtons()
+                return
+            }
+            self.setStatus("Listening… release ⌥⇧' to finish.")
+            self.refreshButtons()
+        }
+    }
+
+    /// Called on key-up (or Stop).  Stops the mic and asks for the final pass.
+    func finishRecording() {
+        guard isRecording else { return }
+        isRecording = false
+        recorder.stop()
+        if let sock = socket, sock.isConnected {
+            awaitingFinal = true
+            pendingAction = .none
+            setStatus("Transcribing…")
+            refreshButtons()
+            sock.send(["cmd": "stop"])
+        } else {
+            awaitingFinal = false
+            setStatus("Nothing recorded.")
+            refreshButtons()
+        }
+    }
+
+    private func cancelRecording() {
+        if isRecording {
+            isRecording = false
+            recorder.stop()
+            socket?.send(["cmd": "cancel"])
+        }
+        awaitingFinal = false
+        pendingAction = .none
+        textView.isEditable = true
+        textView.textStorage?.setAttributedString(NSAttributedString())
+        setStatus("Cancelled.")
+        refreshButtons()
+    }
+
+    // MARK: STT daemon / socket
+
+    private func ensureConnected(completion: @escaping (Bool) -> Void) {
+        if let s = socket, s.isConnected {
+            completion(true)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let s = STTSocket()
+            s.onEvent = { [weak self] event in self?.handleEvent(event) }
+            s.onDisconnect = { [weak self] msg in self?.handleDisconnect(msg) }
+            if s.connect(timeout: 1.0) {
+                DispatchQueue.main.async {
+                    self.socket = s
+                    completion(true)
+                }
+                return
+            }
+            self.spawnDaemonIfNeeded()
+            let ok = s.connect(timeout: 20.0)
+            DispatchQueue.main.async {
+                if ok {
+                    self.socket = s
+                    completion(true)
+                } else {
+                    completion(false)
+                }
+            }
+        }
+    }
+
+    /// Called on a background queue.
+    private func spawnDaemonIfNeeded() {
+        if let p = daemonProcess, p.isRunning { return }
+        guard FileManager.default.isExecutableFile(atPath: venvPython),
+              FileManager.default.fileExists(atPath: serverPath) else { return }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: venvPython)
+        task.arguments = [serverPath, "--managed"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+            daemonProcess = task
+        } catch {
+            daemonProcess = nil
+        }
+    }
+
+    private func handleDisconnect(_ message: String?) {
+        socket = nil
+        if isRecording {
+            isRecording = false
+            recorder.stop()
+            setStatus(message ?? "Transcription daemon disconnected.")
+            refreshButtons()
+        } else if awaitingFinal {
+            awaitingFinal = false
+            pendingAction = .none
+            setStatus(message ?? "Transcription daemon disconnected.")
+            refreshButtons()
+        }
+    }
+
+    private func handleEvent(_ event: [String: Any]) {
+        let type = event["type"] as? String ?? ""
+        switch type {
+        case "ready":
+            if isRecording { setStatus("Listening… release ⌥⇧' to finish.") }
+
+        case "partial":
+            guard isRecording else { return }
+            renderLive(stable: event["stable"] as? String ?? "",
+                       tentative: event["tentative"] as? String ?? "")
+
+        case "final":
+            guard awaitingFinal else { return }
+            awaitingFinal = false
+            let text = event["text"] as? String ?? ""
+            setFinalText(text)
+            let cfg = configProvider()
+            if cfg.sttAICleanup && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                pendingAction = .afterFinal
+                setStatus("Cleaning up with AI…")
+                refreshButtons()
+                socket?.send(["cmd": "llm_clean", "text": text])
+            } else {
+                pendingAction = .none
+                setStatusReady()
+                refreshButtons()
+            }
+
+        case "cleaned":
+            guard !isRecording, !awaitingFinal else { return }
+            let text = event["text"] as? String ?? ""
+            if pendingAction == .afterFinal || pendingAction == .manualClean {
+                pendingAction = .none
+                setFinalText(text)
+                setStatusReady()
+                refreshButtons()
+            }
+
+        case "cancelled":
+            isRecording = false
+            awaitingFinal = false
+            pendingAction = .none
+            setStatus("Cancelled.")
+            refreshButtons()
+
+        case "error":
+            isRecording = false
+            awaitingFinal = false
+            pendingAction = .none
+            setStatus("Error: \(event["message"] as? String ?? "unknown")")
+            refreshButtons()
+
+        default:
+            break
+        }
+    }
+
+    // MARK: Text rendering
+
+    private func renderLive(stable: String, tentative: String) {
+        guard !textView.isEditable else { return }
+        let font = NSFont.systemFont(ofSize: 14)
+        let out = NSMutableAttributedString()
+        if !stable.isEmpty {
+            out.append(NSAttributedString(string: stable, attributes: [
+                .font: font, .foregroundColor: NSColor.labelColor,
+            ]))
+            if !tentative.isEmpty {
+                out.append(NSAttributedString(string: " ", attributes: [.font: font]))
+            }
+        }
+        if !tentative.isEmpty {
+            out.append(NSAttributedString(string: tentative, attributes: [
+                .font: font, .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        textView.textStorage?.setAttributedString(out)
+    }
+
+    private func setFinalText(_ text: String) {
+        textView.isEditable = true
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs))
+        textView.typingAttributes = attrs
+        panel.makeFirstResponder(textView)
+        refreshButtons()
+    }
+
+    private func currentText() -> String { textView.string }
+
+    private func setStatus(_ text: String) {
+        statusLabel.stringValue = text
+    }
+
+    private func setStatusReady() {
+        if let name = targetApp?.localizedName {
+            setStatus("Ready. Edit, then ⏎ pastes into \(name) · ⇧⏎ newline · ⌥⏎ copy")
+        } else {
+            setStatus("Ready. Edit, then ⏎ to paste · ⇧⏎ newline · ⌥⏎ copy")
+        }
+    }
+
+    private func refreshButtons() {
+        let hasText = !currentText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        recordButton.title = isRecording ? "Stop" : "Record"
+        recordButton.isEnabled = !awaitingFinal && pendingAction == .none
+        let canActOnText = !isRecording && !awaitingFinal && hasText
+        cleanButton.isEnabled = canActOnText && pendingAction == .none
+        copyButton.isEnabled = canActOnText && pendingAction == .none
+        pasteButton.isEnabled = canActOnText && pendingAction == .none
+        clearButton.isEnabled = !isRecording && !awaitingFinal && hasText && pendingAction == .none
+    }
+
+    // MARK: Button actions
+
+    @objc private func recordPressed() {
+        if isRecording { finishRecording() } else { startRecording() }
+    }
+
+    @objc private func cleanUpPressed() {
+        let text = currentText()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if isRecording {
+            finishRecording()
+            return
+        }
+        pendingAction = .manualClean
+        setStatus("Cleaning up with AI…")
+        refreshButtons()
+        ensureConnected { [weak self] ok in
+            guard let self = self else { return }
+            if ok {
+                self.socket?.send(["cmd": "llm_clean", "text": text])
+            } else {
+                self.pendingAction = .none
+                self.setStatus("Could not reach the cleanup daemon.")
+                self.refreshButtons()
+            }
+        }
+    }
+
+    @objc private func copyPressed() { copyOnly() }
+
+    @objc private func pastePressed() { pasteNow() }
+
+    @objc private func clearPressed() {
+        pendingAction = .none
+        textView.isEditable = true
+        textView.textStorage?.setAttributedString(NSAttributedString())
+        setStatus("Hold ⌥⇧' to talk, or press Record.")
+        refreshButtons()
+    }
+
+    private func escapePressed() {
+        if isRecording || awaitingFinal {
+            cancelRecording()
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    private func copyOnly() {
+        let text = currentText()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        pasteGeneration += 1
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        setStatus("Copied to clipboard.")
+    }
+
+    // MARK: Paste delivery
+
+    private func pasteNow() {
+        let text = currentText()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let pb = NSPasteboard.general
+
+        // Snapshot every clipboard item and type so it can be restored after
+        // the target app has read the transcript.
+        savedPasteboard = pb.pasteboardItems?.compactMap { item -> NSPasteboardItem? in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                }
+            }
+            return copy
+        }
+        pasteGeneration += 1
+        let gen = pasteGeneration
+
+        pb.clearContents()
+        let p = PasteboardPromise(text: text)
+        promise = p
+        let item = NSPasteboardItem()
+        item.setDataProvider(p, forTypes: [.string])
+        for marker in ["org.nspasteboard.TransientType",
+                       "org.nspasteboard.ConcealedType",
+                       "org.nspasteboard.AutoGeneratedType"] {
+            item.setString("", forType: NSPasteboard.PasteboardType(marker))
+        }
+        pb.writeObjects([item])
+        let ourChange = pb.changeCount
+
+        p.onRead = { [weak self] in
+            guard let self = self, self.pasteGeneration == gen else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                guard self.pasteGeneration == gen else { return }
+                if pb.changeCount == ourChange {
+                    pb.clearContents()
+                    if let saved = self.savedPasteboard, !saved.isEmpty {
+                        pb.writeObjects(saved)
+                    }
+                    self.savedPasteboard = nil
+                }
+            }
+        }
+
+        // Return focus to the app we were dictating into if it moved.
+        if let target = targetApp, !target.isTerminated,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != target.processIdentifier {
+            if #available(macOS 14.0, *) {
+                target.activate()
+            } else {
+                target.activate(options: [.activateIgnoringOtherApps])
+            }
+            usleep(150_000)
+        }
+
+        // Synthesized ⌘V.  No delivery ack exists for CGEvent; the pasteboard
+        // promise's onRead is our read receipt.
+        let src = CGEventSource(stateID: .hidSystemState)
+        let vDown = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true)
+        vDown?.flags = .maskCommand
+        let vUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false)
+        vUp?.flags = .maskCommand
+        vDown?.post(tap: .cgAnnotatedSessionEventTap)
+        usleep(3_000)
+        vUp?.post(tap: .cgAnnotatedSessionEventTap)
+
+        // If nothing read the promise, leave the transcript on the clipboard as
+        // a plain string so a manual paste still works.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self, self.pasteGeneration == gen else { return }
+            if pb.changeCount == ourChange {
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                self.promise = nil
+                self.savedPasteboard = nil
+                self.setStatus("The target app didn't read the paste — transcript left on the clipboard.")
+            }
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if isRecording {
+            isRecording = false
+            recorder.stop()
+            socket?.send(["cmd": "cancel"])
+        }
+        awaitingFinal = false
+        pendingAction = .none
     }
 }
 

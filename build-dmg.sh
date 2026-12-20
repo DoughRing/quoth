@@ -25,7 +25,7 @@ swiftc quoth-audio.swift -o "$APP/Contents/Resources/quoth-audio"   -O
 
 # 2. Bundle the helper scripts.  The app copies these to ~/.local/bin on first
 #    launch (see deployBundledScripts in Quoth.swift).
-for f in speak.sh normalize.py tts_server.py llm_clean.py llm_server.py install-local.sh; do
+for f in speak.sh normalize.py tts_server.py stt_server.py stt_clean.py install-local.sh; do
     cp "$f" "$APP/Contents/Resources/$f"
 done
 chmod +x "$APP/Contents/Resources/speak.sh" \
@@ -47,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Quoth records your voice to transcribe dictation on this Mac.</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
 </dict>
 </plist>

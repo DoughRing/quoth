@@ -2,77 +2,32 @@
 # speak.sh — Quoth for macOS
 # Select text in any app, press your hotkey, hear it spoken.
 #
-# Supports three backend modes:
-#   - elevenlabs  — cloud API (requires API key)
-#   - local       — mlx-audio / Kokoro (runs on Apple Silicon)
-#   - auto        — tries ElevenLabs first, falls back to local silently
+# Local-only TTS: mlx-audio / Kokoro running on Apple Silicon (no cloud API).
 #
-# Requirements: afplay (built into macOS), curl (for ElevenLabs),
+# Requirements: afplay (built into macOS),
 #   venv python at ~/.local/share/quoth/venv (installed by install.command)
 
 # ── Configuration ──────────────────────────────────────────────────
 
 # Save env vars before sourcing config (source overwrites same-named vars).
-_ENV_TTS_BACKEND="${TTS_BACKEND:-}"
-_ENV_TTS_BACKENDS_INSTALLED="${TTS_BACKENDS_INSTALLED:-}"
 _ENV_LOCAL_VOICE="${LOCAL_VOICE:-}"
 _ENV_LOCAL_SPEED="${LOCAL_SPEED:-}"
-_ENV_SPEED="${SPEED:-}"
 _ENV_SENTENCE_PAUSE="${SENTENCE_PAUSE:-}"
-_ENV_LLM_CLEANUP="${LLM_CLEANUP:-}"
-_ENV_LLM_BACKEND="${LLM_BACKEND:-}"
 
 # Load settings written by the menu bar settings app.
 _CONFIG="$HOME/.config/quoth/config"
 [ -f "$_CONFIG" ] && source "$_CONFIG"
 
 # Priority: environment variable > config file > hardcoded default.
-TTS_BACKEND="${_ENV_TTS_BACKEND:-${TTS_BACKEND:-auto}}"
-TTS_BACKENDS_INSTALLED="${_ENV_TTS_BACKENDS_INSTALLED:-${TTS_BACKENDS_INSTALLED:-elevenlabs}}"
 LOCAL_VOICE="${_ENV_LOCAL_VOICE:-${LOCAL_VOICE:-bf_lily}}"
-
-# ElevenLabs settings (loaded when needed — both "elevenlabs" and "auto" modes)
-if [ "$TTS_BACKEND" = "elevenlabs" ] || [ "$TTS_BACKEND" = "auto" ]; then
-    ELEVENLABS_API_KEY="${ELEVENLABS_API_KEY:-$(security find-generic-password -a "quoth" -s "quoth-api-key" -w 2>/dev/null)}"
-    VOICE_ID="${ELEVENLABS_VOICE_ID:-${VOICE_ID:-pFZP5JQG7iQjIQuC4Bku}}"
-    MODEL_ID="${ELEVENLABS_MODEL_ID:-${MODEL_ID:-eleven_flash_v2_5}}"
-    STABILITY="${STABILITY:-0.5}"
-    SIMILARITY_BOOST="${SIMILARITY_BOOST:-0.75}"
-    STYLE="${STYLE:-0.0}"
-    USE_SPEAKER_BOOST="${USE_SPEAKER_BOOST:-true}"
-fi
-
-SPEED="${_ENV_SPEED:-${SPEED:-1.0}}"
 LOCAL_SPEED="${_ENV_LOCAL_SPEED:-${LOCAL_SPEED:-1.0}}"
 SENTENCE_PAUSE="${_ENV_SENTENCE_PAUSE:-${SENTENCE_PAUSE:-400}}"
-
-# LLM cleanup pass (optional second pass after normalize.py).
-LLM_CLEANUP="${_ENV_LLM_CLEANUP:-${LLM_CLEANUP:-off}}"
-LLM_BACKEND="${_ENV_LLM_BACKEND:-${LLM_BACKEND:-local}}"
 
 # ── Validate numeric config values ───────────────────────────────
 # Prevents malformed JSON if config is manually edited with bad values.
 _validate_num() { [[ "$2" =~ ^[0-9]*\.?[0-9]+$ ]] && echo "$2" || echo "$3"; }
-SPEED=$(_validate_num SPEED "$SPEED" "1.0")
 LOCAL_SPEED=$(_validate_num LOCAL_SPEED "$LOCAL_SPEED" "1.0")
 SENTENCE_PAUSE=$(_validate_num SENTENCE_PAUSE "$SENTENCE_PAUSE" "400")
-if [ "$TTS_BACKEND" = "elevenlabs" ] || [ "$TTS_BACKEND" = "auto" ]; then
-    STABILITY=$(_validate_num STABILITY "$STABILITY" "0.5")
-    SIMILARITY_BOOST=$(_validate_num SIMILARITY_BOOST "$SIMILARITY_BOOST" "0.75")
-    STYLE=$(_validate_num STYLE "$STYLE" "0.0")
-    case "$USE_SPEAKER_BOOST" in true|false) ;; *) USE_SPEAKER_BOOST="true" ;; esac
-fi
-
-# ── Auto-mode resolution ──────────────────────────────────────────
-# Must run before preflight checks so the python3 guard knows the
-# resolved backend (auto → local when there is no API key).
-if [ "$TTS_BACKEND" = "auto" ]; then
-    TTS_BACKENDS_INSTALLED="both"  # auto always enables fallback
-    if [ -z "$ELEVENLABS_API_KEY" ]; then
-        # No API key available — go straight to local TTS
-        TTS_BACKEND="local"
-    fi
-fi
 
 # ── Toggle: stop playback if already running ───────────────────────
 PID_FILE="${TMPDIR:-/tmp}/quoth_tts.pid"
@@ -91,7 +46,7 @@ _PLAYER_PID_FILE="${TMPDIR:-/tmp}/quoth_player.pid"
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null)
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-        # Kill children first (curl, python, afplay) so bash can handle SIGTERM
+        # Kill children first (python, afplay) so bash can handle SIGTERM
         pkill -P "$OLD_PID" 2>/dev/null
         kill "$OLD_PID" 2>/dev/null
         # Wait for process to die (up to 0.5s, checking every 50ms)
@@ -148,90 +103,7 @@ normalize_text() {
     fi
 }
 
-# ── LLM cleanup pass (optional, runs after normalize.py) ───────────
-# A second, model-based pass that rewrites whatever still would not sound
-# right when spoken (leftover symbols, math, citations) into natural speech.
-# Gated by LLM_CLEANUP; on ANY failure it returns the normalize.py text so
-# audio always plays.  Local backend uses a warm daemon (llm_server.py);
-# the ollama backend calls its HTTP API directly (no daemon).
-LLM_SOCK="${LLM_SOCK:-$HOME/.local/share/quoth/llm.sock}"
-LLM_LOG="$HOME/.local/share/quoth/llm.log"
-
-# Export only the LLM_* config that is actually set, so the python helpers see
-# it without clobbering their built-in defaults with an empty string.
-for _v in LLM_BACKEND LLM_MODEL OLLAMA_HOST OLLAMA_MODEL LLM_TEMP LLM_TIMEOUT \
-          LLM_MAX_TOKENS LLM_MIN_RATIO LLM_MAX_RATIO; do
-    [ -n "${!_v:-}" ] && export "$_v"
-done
-
-# Start the LLM daemon if not already running.  It uses flock internally, so a
-# second daemon exits immediately and we wait for the first one's socket.
-start_llm_daemon() {
-    local PY="$1" pid i=0
-    "$PY" "$SCRIPT_DIR/llm_server.py" </dev/null >> "$LLM_LOG" 2>&1 &
-    pid=$!
-    while [ $i -lt 120 ]; do
-        [ -S "$LLM_SOCK" ] && return 0
-        if ! kill -0 "$pid" 2>/dev/null; then
-            wait "$pid" 2>/dev/null
-            if [ $? -eq 0 ]; then
-                while [ $i -lt 120 ]; do
-                    [ -S "$LLM_SOCK" ] && return 0
-                    sleep 0.5; i=$((i + 1))
-                done
-            fi
-            return 1
-        fi
-        sleep 0.5; i=$((i + 1))
-    done
-    return 1
-}
-
-# Send text to the LLM daemon; prints cleaned text, or nothing on failure.
-# The python client builds the JSON request itself (no bash json_encode dep).
-llm_daemon_request() {
-    "$VENV_PYTHON" -c '
-import socket, sys, json
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(float(sys.argv[3]))
-s.connect(sys.argv[1])
-s.sendall(json.dumps({"text": sys.argv[2]}).encode() + b"\n")
-d = b""
-while True:
-    c = s.recv(65536)
-    if not c:
-        break
-    d += c
-    if b"\n" in d:
-        break
-s.close()
-r = json.loads(d.decode())
-sys.stdout.write(r.get("text", "") if r.get("status") == "ok" else "")
-' "$LLM_SOCK" "$1" "${LLM_REQUEST_TIMEOUT:-120}" 2>> "$LLM_LOG"
-}
-
-llm_clean_text() {
-    # Disabled, no venv, or blank input → pass the text straight through.
-    case "$LLM_CLEANUP" in on | 1 | true | yes) ;; *) printf '%s' "$1"; return 0 ;; esac
-    [ -x "$VENV_PYTHON" ] || { printf '%s' "$1"; return 0; }
-    [[ "$1" =~ [^[:space:]] ]] || { printf '%s' "$1"; return 0; }
-
-    local cleaned=""
-    if [ "$LLM_BACKEND" = "ollama" ]; then
-        cleaned=$(printf '%s' "$1" | "$VENV_PYTHON" "$SCRIPT_DIR/llm_clean.py" 2>> "$LLM_LOG")
-    else
-        [ -S "$LLM_SOCK" ] || start_llm_daemon "$VENV_PYTHON" 2>> "$LLM_LOG"
-        [ -S "$LLM_SOCK" ] && cleaned=$(llm_daemon_request "$1")
-        # Daemon unavailable → cold one-shot fallback (loads the model directly).
-        [[ "$cleaned" =~ [^[:space:]] ]] || \
-            cleaned=$(printf '%s' "$1" | "$VENV_PYTHON" "$SCRIPT_DIR/llm_clean.py" 2>> "$LLM_LOG")
-    fi
-    # Any failure leaves cleaned blank → keep the normalized text.
-    if [[ "$cleaned" =~ [^[:space:]] ]]; then printf '%s' "$cleaned"; else printf '%s' "$1"; fi
-}
-
 TEXT=$(normalize_text "$TEXT")
-TEXT=$(llm_clean_text "$TEXT")
 # ── Locate quoth-audio CLI ──────────────────────────────────────
 # Used for both the mute check (below) and the audio queue player (later).
 _AUDIO_TOOL="$SCRIPT_DIR/quoth-audio"
@@ -263,22 +135,16 @@ printf '%s' "$TEXT" > "$TEXT_FILE"
 # app shows 0% (not stale progress) until the first sentence actually plays.
 rm -f "$STATUS_FILE" "$_PLAYER_PID_FILE"
 
-# ── Preflight checks ───────────────────────────────────────────────
-if [ "$TTS_BACKEND" = "elevenlabs" ]; then
-    if [ -z "$ELEVENLABS_API_KEY" ]; then
-        osascript -e 'display dialog "ElevenLabs API key not found." & return & return & "Run install.command to store your key, or set the ELEVENLABS_API_KEY environment variable." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
-        exit 1
-    fi
+# ── Preflight check: local TTS must be installed ─────────────────
+if [ ! -x "$VENV_PYTHON" ] || [ ! -f "$SCRIPT_DIR/tts_server.py" ]; then
+    osascript -e 'display dialog "Local TTS is not installed." & return & return & "Open the Quoth menu bar app and choose Install Local TTS…" with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
+    exit 1
 fi
-
-# VENV_PYTHON is used for sentence splitting and normalization;
-# split_sentences falls back to unsplit text if the venv is missing.
 
 # ── Shared state ─────────────────────────────────────────────────
 TMP_FILE=""
 TMP_DIR=""
 PLAY_PID=""
-_CURL_PID=""
 _DAEMON_PID=""
 _PREV_TMP_FILE=""
 _PREV_TMP_DIR=""
@@ -290,8 +156,7 @@ echo "$$" > "$PID_FILE"
 
 cleanup() {
     set +e  # bash 3.2: trap failures override exit code under set -e
-    # Kill all child processes (afplay, curl, python subprocesses)
-    [ -n "$_CURL_PID" ] && kill "$_CURL_PID" 2>/dev/null
+    # Kill all child processes (afplay, python subprocesses)
     # Daemon request/direct fallback runs in a subshell — kill its children
     # (python3) first, then the subshell itself.
     [ -n "$_DAEMON_PID" ] && { pkill -P "$_DAEMON_PID" 2>/dev/null; kill "$_DAEMON_PID" 2>/dev/null; }
@@ -301,7 +166,7 @@ cleanup() {
     exec 7>&- 2>/dev/null; exec 8<&- 2>/dev/null
     pkill -P $$ 2>/dev/null
     rm -f "$_PLAYER_PID_FILE"
-    rm -f "$TMP_FILE" "$_PREV_TMP_FILE" "${TMP_FILE}.code"
+    rm -f "$TMP_FILE" "$_PREV_TMP_FILE"
     [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"
     [ -n "$_PREV_TMP_DIR" ] && rm -rf "$_PREV_TMP_DIR"
     # Only remove PID file if it's ours (another instance may have overwritten it)
@@ -454,7 +319,7 @@ run_local_tts() {
     } >> "$LOG_FILE" 2>/dev/null
 
     # Run a daemon request in background so `wait` is interruptible by SIGTERM
-    # (same pattern as curl — bash 3.2 defers signals during foreground $()).
+    # (bash 3.2 defers signals during foreground $()).
     # Sets caller's `audio_file` on success via dynamic scoping.
     _daemon_request_bg() {
         local _req_out
@@ -565,55 +430,9 @@ wav_duration() {
     printf '%d.%03d' "$((ms / 1000))" "$((ms % 1000))"
 }
 
-# ── ElevenLabs single-sentence helper ─────────────────────────────
-# Sends one sentence to the ElevenLabs API. Sets TMP_FILE on success.
-# Returns 0 on success, 1 on failure. Sets HTTP_CODE and CURL_EXIT.
-#
-# curl runs in the background so that SIGTERM can interrupt the `wait`
-# immediately — bash 3.2 cannot handle signals while a foreground
-# command substitution ($()) is running.
-run_elevenlabs_tts() {
-    local sentence="$1"
-    JSON_TEXT=$(json_encode "$sentence")
-    if [ -z "$JSON_TEXT" ]; then
-        return 1
-    fi
-
-    TMP_FILE=$(mktemp "${TMPDIR:-/tmp/}quoth_tts_XXXXXXXXXX")
-    [ -z "$TMP_FILE" ] || [ ! -f "$TMP_FILE" ] && return 1
-
-    local code_file="${TMP_FILE}.code"
-    curl -s -w "%{http_code}" \
-        --max-time 30 \
-        -o "$TMP_FILE" \
-        -X POST \
-        "https://api.elevenlabs.io/v1/text-to-speech/${VOICE_ID}/stream" \
-        -H "xi-api-key: ${ELEVENLABS_API_KEY}" \
-        -H "Content-Type: application/json" \
-        -d "{
-            \"text\": ${JSON_TEXT},
-            \"model_id\": \"${MODEL_ID}\",
-            \"voice_settings\": {
-                \"stability\": ${STABILITY},
-                \"similarity_boost\": ${SIMILARITY_BOOST},
-                \"style\": ${STYLE},
-                \"use_speaker_boost\": ${USE_SPEAKER_BOOST},
-                \"speed\": ${SPEED}
-            }
-        }" > "$code_file" &
-    _CURL_PID=$!
-    wait "$_CURL_PID" 2>/dev/null
-    CURL_EXIT=$?
-    _CURL_PID=""
-    HTTP_CODE=$(cat "$code_file" 2>/dev/null)
-    rm -f "$code_file"
-    [ $CURL_EXIT -eq 0 ] && [ "$HTTP_CODE" = "200" ] && [ -s "$TMP_FILE" ]
-}
-
 # ── Generate and play audio (sentence by sentence) ───────────────
-# Split text into sentences so:
-#   - Local: first sentence plays quickly (avoids long phonemization)
-#   - Cloud: only played sentences are billed (cancel saves credits)
+# Split text into sentences so the first sentence plays quickly
+# (avoids long phonemization of the whole text up front).
 _SENTENCES=$(split_sentences "$TEXT")
 
 # Cache epoch once so play_audio doesn't fork perl on every sentence.
@@ -636,137 +455,49 @@ if [ -x "$_AUDIO_TOOL" ] && [ -z "$QUOTH_NO_QUEUE_PLAYER" ]; then
 fi
 
 # Compute effective inter-sentence pause (scales inversely with speed).
-if [ "$TTS_BACKEND" = "local" ]; then
-    _EFF_SPEED="$LOCAL_SPEED"
-else
-    _EFF_SPEED="$SPEED"
-fi
+_EFF_SPEED="$LOCAL_SPEED"
 _PAUSE_MS=$(/usr/bin/perl -e "printf '%d', $SENTENCE_PAUSE / $_EFF_SPEED")
 
-if [ "$TTS_BACKEND" = "local" ]; then
-    # ── Local TTS (mlx-audio / Kokoro) ───────────────────────────
-    # Pipeline: generate next sentence while the current one plays,
-    # so there is no audible gap between sentences.
-    _SAVED_TEXT="$TEXT"
-    _FIRST=true
-    while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
-        [ -z "$_SENTENCE" ] && continue
-        TEXT="$_SENTENCE"
-        _trace "gen_start"
-        run_local_tts
-        _ok=$?
-        _trace "gen_done"
-        if $_FIRST && [ $_ok -ne 0 ]; then
-            # tts_server.py leaves a reason behind when it refuses to start;
-            # show it rather than a generic "re-run the installer".
-            _fatal=""
-            if [ -s "$TTS_FATAL_FILE" ]; then
-                _fatal=$(tr '"\\' "'/" < "$TTS_FATAL_FILE" | head -c 500)
-            fi
-            if [ -n "$_fatal" ]; then
-                osascript -e "display dialog \"Local TTS could not start.\n\n${_fatal}\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
-            else
-                osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
-            fi
-            exit 1
+# ── Local TTS (mlx-audio / Kokoro) ───────────────────────────────
+# Pipeline: generate next sentence while the current one plays,
+# so there is no audible gap between sentences.
+_SAVED_TEXT="$TEXT"
+_FIRST=true
+while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
+    [ -z "$_SENTENCE" ] && continue
+    TEXT="$_SENTENCE"
+    _trace "gen_start"
+    run_local_tts
+    _ok=$?
+    _trace "gen_done"
+    if $_FIRST && [ $_ok -ne 0 ]; then
+        # tts_server.py leaves a reason behind when it refuses to start;
+        # show it rather than a generic "re-run the installer".
+        _fatal=""
+        if [ -s "$TTS_FATAL_FILE" ]; then
+            _fatal=$(tr '"\\' "'/" < "$TTS_FATAL_FILE" | head -c 500)
         fi
-        if [ $_ok -eq 0 ]; then
-            _trace "wait_start"
-            wait_audio
-            _trace "wait_done"
-            [ -n "$_PREV_TMP_FILE" ] && rm -f "$_PREV_TMP_FILE"
-            [ -n "$_PREV_TMP_DIR" ] && rm -rf "$_PREV_TMP_DIR"
-            if $_FIRST; then _THIS_PAUSE=0; else _THIS_PAUSE=$_PAUSE_MS; fi
-            _FIRST=false
-            _PREV_TMP_FILE="$TMP_FILE"
-            _PREV_TMP_DIR="$TMP_DIR"
-            _trace "play_start"
-            play_audio "$_OFFSET" "$_SENT_LEN" "$_THIS_PAUSE"
-            _trace "play_launched"
+        if [ -n "$_fatal" ]; then
+            osascript -e "display dialog \"Local TTS could not start.\n\n${_fatal}\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon stop" 2>/dev/null || true
+        else
+            osascript -e 'display dialog "Local TTS generation failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
         fi
-    done <<< "$_SENTENCES"
-    wait_audio
-    TEXT="$_SAVED_TEXT"
-else
-    # ── ElevenLabs (cloud API) ───────────────────────────────────
-    # Pipeline: generate next sentence while the current one plays.
-    _FIRST=true
-    while IFS=$'\t' read -r _OFFSET _SENT_LEN _SENTENCE; do
-        [ -z "$_SENTENCE" ] && continue
-        _trace "gen_start"
-        if ! run_elevenlabs_tts "$_SENTENCE"; then
-            break  # first sentence → error handler below; later → exit silently
-        fi
-        _trace "gen_done"
+        exit 1
+    fi
+    if [ $_ok -eq 0 ]; then
         _trace "wait_start"
         wait_audio
         _trace "wait_done"
         [ -n "$_PREV_TMP_FILE" ] && rm -f "$_PREV_TMP_FILE"
+        [ -n "$_PREV_TMP_DIR" ] && rm -rf "$_PREV_TMP_DIR"
         if $_FIRST; then _THIS_PAUSE=0; else _THIS_PAUSE=$_PAUSE_MS; fi
         _FIRST=false
         _PREV_TMP_FILE="$TMP_FILE"
+        _PREV_TMP_DIR="$TMP_DIR"
         _trace "play_start"
         play_audio "$_OFFSET" "$_SENT_LEN" "$_THIS_PAUSE"
         _trace "play_launched"
-    done <<< "$_SENTENCES"
-    wait_audio
-
-    # If the first sentence failed, handle the error (429, network, etc.)
-    if $_FIRST; then
-        # ── Network failure (offline, DNS, timeout) ──────────────
-        if [ $CURL_EXIT -ne 0 ] || [ -z "$HTTP_CODE" ] || [ "$HTTP_CODE" = "000" ]; then
-            if [ "$TTS_BACKENDS_INSTALLED" = "both" ]; then
-                rm -f "$TMP_FILE"; TMP_FILE=""
-                if run_local_tts; then
-                    play_audio
-                    wait_audio
-                    exit 0
-                fi
-                osascript -e 'display dialog "Could not reach ElevenLabs, and local TTS also failed." & return & return & "The Kokoro model may need to download first — try again while online." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
-                exit 1
-            fi
-            osascript -e 'display dialog "Could not reach ElevenLabs." & return & return & "Check your internet connection, or install local TTS for offline use." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
-            exit 1
-        fi
-
-        # ── HTTP 429 (quota exceeded) ────────────────────────────
-        if [ "$HTTP_CODE" = "429" ]; then
-            if [ "$TTS_BACKENDS_INSTALLED" = "both" ]; then
-                rm -f "$TMP_FILE"; TMP_FILE=""
-                if run_local_tts; then
-                    play_audio
-                    wait_audio
-                    exit 0
-                fi
-                osascript -e 'display dialog "ElevenLabs quota exceeded, and local TTS also failed." & return & return & "Re-run the Quoth installer to repair the local TTS setup." with title "Quoth" buttons {"OK"} default button "OK" with icon caution'
-                exit 1
-            fi
-            if [ "$(uname -m)" = "arm64" ]; then
-                QUOTA_RESULT=$(osascript -e 'button returned of (display dialog "You'\''ve hit your ElevenLabs quota." & return & return & "Install mlx-audio for free local TTS, or upgrade your ElevenLabs plan." with title "Quoth" buttons {"Not Now", "Install Local TTS"} default button "Install Local TTS" with icon caution)' 2>/dev/null || true)
-                if [ "$QUOTA_RESULT" = "Install Local TTS" ]; then
-                    if bash "$SCRIPT_DIR/install-local.sh" 2>/dev/null; then
-                        osascript -e 'display dialog "Local TTS installed and ready." & return & return & "Future requests will fall back to local when ElevenLabs is unavailable." with title "Quoth" buttons {"OK"} default button "OK"' 2>/dev/null
-                        rm -f "$TMP_FILE"; TMP_FILE=""
-                        if run_local_tts; then
-                            play_audio
-                            wait_audio
-                            exit 0
-                        fi
-                    else
-                        osascript -e 'display dialog "Could not install local TTS." & return & return & "An internet connection is required for the first install.\nPlease check your connection and try again." with title "Quoth" buttons {"OK"} default button "OK" with icon caution' 2>/dev/null
-                    fi
-                fi
-                exit 1
-            fi
-        fi
-
-        # ── Handle other errors ──────────────────────────────────
-        if [ "$HTTP_CODE" != "200" ]; then
-            SAFE_ERROR=$(cat "$TMP_FILE" 2>/dev/null \
-                | head -c 300 \
-                | tr -d '\000-\037"\\')
-            osascript -e "display dialog \"ElevenLabs API error (HTTP ${HTTP_CODE}):\" & return & return & \"${SAFE_ERROR:-Unknown error}\" with title \"Quoth\" buttons {\"OK\"} default button \"OK\" with icon caution"
-            exit 1
-        fi
     fi
-fi
+done <<< "$_SENTENCES"
+wait_audio
+TEXT="$_SAVED_TEXT"
