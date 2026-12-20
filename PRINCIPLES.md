@@ -6,37 +6,41 @@ Every change must be consistent with these rules.
 
 ## Architecture
 
-Quoth has four components:
+Quoth has these components:
 
 | Component | Language | Role |
 |---|---|---|
 | `speak.sh` | Bash | TTS orchestrator. Reads text, splits into sentences, generates audio, plays it. |
-| `Quoth.swift` | Swift/AppKit | Menu bar app. Global hotkey, settings UI, config file, respeak. |
+| `Quoth.swift` | Swift/AppKit | Menu bar app. Global hotkeys (read aloud, pause, dictation), dictation panel, settings UI, config file, respeak. |
 | `tts_server.py` | Python | Persistent Kokoro daemon. Keeps the model in memory for instant response. |
-| `install.command` | Bash | Interactive installer. Dialogs, backend choice, CLT auto-update, Keychain, app compile. |
+| `stt_server.py` | Python | Persistent dictation daemon. Streams live partials and a final batch pass from mlx-audio STT models over a Unix socket. |
+| `stt_clean.py` | Python | Deterministic dictation filler cleanup plus the optional dictation LLM prompt (mlx-lm) and faithfulness guard. |
+| `normalize.py` | Python | Text normalizer: PDF/LaTeX/Markdown front-ends and shared back-end. |
+| `install.command` / `install-local.sh` | Bash | Interactive installer and local TTS/dictation environment installer. Dialogs, CLT auto-update, app compile. |
 | `quoth-audio.swift` | Swift | CoreAudio CLI. Sub-millisecond mute check and unmute for standalone use. |
 
-Data flows one way: **Swift -> speak.sh -> tts_server.py**.
+TTS data flows one way: **Swift -> speak.sh -> tts_server.py**.
 The Swift app checks mute state via CoreAudio in-process (microseconds), then
 launches speak.sh as a subprocess with `QUOTH_MUTE_CHECKED=1`. speak.sh
 connects to the daemon over a Unix socket. There is no reverse communication
 except through shared files (TEXT_FILE, STATUS_FILE, config).
 
+Dictation is a deliberate exception: the Swift app opens a **bidirectional
+Unix-socket session** to `stt_server.py` (start -> audio chunks -> partial
+events -> stop -> final) so live partials can be pushed back to the panel
+while recording. This is the only reverse-communication path in the app.
 
-## Backend model
 
-Three modes: `elevenlabs`, `local`, `auto`.
+## TTS engine (local-only)
 
-- `elevenlabs` -- cloud API, requires an API key.
-- `local` -- mlx-audio / Kokoro, requires Apple Silicon.
-- `auto` -- tries ElevenLabs first (if API key exists), falls back to local silently.
+Quoth is local-only: Kokoro via mlx-audio on Apple Silicon.
 
-`auto` resolves at runtime:
-- If API key is present: use ElevenLabs. On 429 or network failure, fall back to local.
-- If API key is absent: go straight to local (no error dialog).
-
-The `TTS_BACKENDS_INSTALLED` config tracks what is available (`elevenlabs`, `local`,
-or `both`). Silent fallback only happens when `both` is installed.
+- No cloud service, no credentials, no usage metering, no engine selector.
+- Requires macOS 13+ and Apple Silicon (M1 or later).
+- If the local TTS environment is missing, the menu offers **Install Local TTS…**
+  (`install-local.sh` creates the shared Python venv with `mlx-audio` and
+  `mlx-lm`; `mlx-lm` serves Dictation AI Cleanup only). There is no
+  `TTS_BACKEND` or `TTS_BACKENDS_INSTALLED` setting.
 
 
 ## Configuration priority
@@ -57,18 +61,18 @@ Swift writes the config file. speak.sh reads it. Both parse the same format:
 ## Sentence-by-sentence pipeline
 
 Text is split into sentences before generation. This is fundamental to how the
-app works and serves two purposes:
+app works:
 
-1. **Credit savings (cloud):** Each ElevenLabs API call sends one sentence.
-   Interrupting stops further API calls. Only played sentences are billed.
-
-2. **Fast first audio (local):** Kokoro phonemization is slow on long text.
+1. **Fast first audio:** Kokoro phonemization is slow on long text.
    Splitting lets the first sentence play while later ones generate.
+
+2. **Clean interruption:** Interrupting stops further generation. Only played
+   sentences (plus the one lookahead) are ever generated.
 
 ### Split implementation
 
 `split_sentences()` uses pySBD (rule-based sentence boundary disambiguation) when
-available in the venv, falling back to a regex for cloud-only installs:
+available in the venv, falling back to a regex:
 
 1. **pySBD** (venv path): handles abbreviations (`Dr.`, `Mr.`), initials (`J. K.`),
    and all common edge cases correctly.
@@ -105,7 +109,7 @@ gen(1)  play(1)  gen(2)  wait(1)  play(2)  gen(3)  wait(2)  play(3)  wait(3)
 ### Interruption invariant
 
 On SIGTERM, at most `played + 1` generations have occurred (the one lookahead).
-The remaining sentences are never sent to the API or to Kokoro.
+The remaining sentences are never sent to Kokoro.
 
 
 ## Signal handling
@@ -132,9 +136,9 @@ kill on dead PIDs, rm on missing files.
 bash 3.2 defers signals during foreground command substitution (`$()`). To make
 `wait` interruptible by SIGTERM:
 
-- `curl` runs in the background with `&`, then `wait $PID`.
 - Daemon requests run in the background with `&`, then `wait $PID`.
-- Direct Kokoro fallback runs in the background with `&`, then `wait $PID`.
+- One-shot Kokoro fallback (`tts_server.py --oneshot`) runs in the background
+  with `&`, then `wait $PID`.
 
 When SIGTERM arrives during `wait`, bash immediately runs the trap handler
 (which calls `exit`), and the EXIT trap cleans up child processes.
@@ -160,7 +164,7 @@ writes its PID while the old one is dying.
 
 ## Respeak (live settings preview)
 
-When the user changes voice, speed, or model while audio is playing, the app
+When the user changes voice or speed while audio is playing, the app
 respeaks from roughly the current position.
 
 ### Data flow
@@ -267,6 +271,66 @@ Within `generate_audio`, only `del segments, audio` runs to release numpy arrays
 immediately. The heavier gc/cache-clear is deferred to idle time.
 
 
+## Dictation (stt_server.py, stt_clean.py)
+
+Local speech-to-text, opened from the menu bar (**Dictate…**) or by holding
+`⌥⇧'` to talk and releasing to stop. TTS stays on `⌥⇧/` and pause on `⌥Space`.
+
+### Socket session
+
+`stt_server.py` is a persistent STT daemon that talks to the app over a
+bidirectional Unix-socket session: **start -> audio chunks -> partial events ->
+stop -> final**. Partial events stream provisional text to the panel; the final
+pass is a batch transcription that replaces the live text. This session is the
+documented exception to the one-way "no reverse communication" rule.
+
+### Models
+
+Transcription is local-only via mlx-audio STT models, downloaded on demand:
+
+- `parakeet-v3` (Parakeet TDT 0.6B v3) -- default, quality-first.
+- `parakeet-v2` (Parakeet v2) -- English.
+- `whisper-large-v3`, `whisper-large-v3-turbo` -- multilingual.
+
+Selectable in the **Dictation -> Model** menu (`STT_MODEL`).
+
+### Panel invariants
+
+- **Non-activating editable panel.** The panel opens without stealing focus
+  from the app the user was in, and its text box is editable before sending.
+- **Capture and re-activate the target app before paste.** The app that was
+  frontmost when dictation began is recorded, then re-activated before the
+  synthesized `⌘V` paste is delivered.
+- **Stable and tentative partials.** Confirmed text is solid; tentative words
+  are dimmed. Live text is provisional until the final pass replaces it.
+- **Buttons.** Paste (`⏎`) pastes into the target app, Copy (`⌥⏎`), Clear,
+  Record/Stop; `Esc` discards.
+- **Pasteboard snapshot, promise, read receipt, restore.** Before pasting, the
+  app snapshots the current pasteboard. The transcript is offered as a
+  pasteboard promise; when the target app reads it (read receipt), the
+  previous clipboard is restored. If unread, the transcript stays on the
+  clipboard and the panel says so.
+- **Never inject newlines into terminals.** Pasted text must not contain
+  newlines when the target is a terminal (a newline would execute the command).
+- **Permissions.** Dictation requires Microphone in addition to Accessibility
+  (which already covers the hotkey and the synthesized `⌘V` paste). It does
+  not work in secure-input fields.
+
+### Cleanup pipeline
+
+1. **Deterministic pass** (`stt_clean.py`), on by default (`STT_CLEANUP="on"`):
+   removes fillers (um/uh), stutters, false starts, and repeated words.
+2. **Optional LLM pass** (`STT_AI_CLEANUP="on"`, default off): a local LLM
+   (default `mlx-community/gemma-3-12b-it-qat-4bit`, `STT_CLEANUP_MODEL`)
+   removes fillers and self-corrections, fixes punctuation/casing, and
+   preserves meaning, numbers, and names; it supports a vocabulary list. A
+   **faithfulness guard** falls back to the deterministic/raw transcript if the
+   model changes content. The LLM pass runs via `mlx-lm` in the shared venv.
+
+TTS has no LLM rewrite pass: **Dictation AI Cleanup** is the only LLM cleanup
+pass in the app.
+
+
 ## Cleanup discipline
 
 ### Temp files
@@ -286,23 +350,22 @@ epoch timestamp age).
 
 ## Error handling
 
-### Cloud failures
-
-| Condition | TTS_BACKENDS_INSTALLED=both | TTS_BACKENDS_INSTALLED=elevenlabs |
-|---|---|---|
-| First sentence, 429 | Silent fallback to local | Dialog: offer install-local |
-| First sentence, network | Silent fallback to local | Dialog: check connection |
-| First sentence, other HTTP | Error dialog with response body | Same |
-| Mid-stream failure | Stop silently (partial playback OK) | Same |
-| Fallback also fails | Error dialog | N/A |
-
 ### Local failures
 
 | Condition | Action |
 |---|---|
-| First sentence fails | Error dialog: re-run installer |
+| First sentence fails | Error dialog: re-run installer / **Install Local TTS…** |
 | Mid-stream failure | Stop silently (already played something) |
-| Daemon unavailable | Fallback to direct `mlx_audio` invocation (cold start, slow) |
+| Daemon unavailable | Fallback to `tts_server.py --oneshot` (cold start, slow) |
+
+### Dictation failures
+
+| Condition | Action |
+|---|---|
+| STT daemon/model unavailable | First use downloads the model on demand; failure surfaces in the panel |
+| LLM cleanup error or faithfulness-guard trip | Fall back to the deterministic (or raw) transcript |
+| Paste unread by target app | Transcript stays on the clipboard; panel says so |
+| Secure-input field | Dictation does not work there |
 
 ### JSON encoding
 
@@ -326,19 +389,17 @@ All fields, their bash variable names, and defaults:
 
 | Field | Bash var | Default | Notes |
 |---|---|---|---|
-| Backend | TTS_BACKEND | auto | auto, elevenlabs, local |
-| Installed backends | TTS_BACKENDS_INSTALLED | elevenlabs | elevenlabs, local, both |
-| ElevenLabs voice | VOICE_ID | pFZP5JQG7iQjIQuC4Bku | Lily |
-| ElevenLabs model | MODEL_ID | eleven_flash_v2_5 | Flash v2.5 |
-| ElevenLabs speed | SPEED | 1.0 | Range: 0.7-1.2 |
-| Stability | STABILITY | 0.5 | |
-| Similarity boost | SIMILARITY_BOOST | 0.75 | |
-| Style | STYLE | 0.0 | |
-| Speaker boost | USE_SPEAKER_BOOST | true | |
 | Local voice | LOCAL_VOICE | bf_lily | Prefix determines lang_code |
 | Local speed | LOCAL_SPEED | 1.0 | Range: 0.5-2.0 |
+| Sentence pause | SENTENCE_PAUSE | 400 | ms at 1x speed |
+| STT model | STT_MODEL | parakeet-v3 | parakeet-v3, parakeet-v2, whisper-large-v3, whisper-large-v3-turbo |
+| STT language | STT_LANGUAGE | en | dictation language hint |
+| STT cleanup | STT_CLEANUP | on | deterministic filler removal |
+| STT AI cleanup | STT_AI_CLEANUP | off | dictation LLM post-pass |
+| STT cleanup model | STT_CLEANUP_MODEL | mlx-community/gemma-3-12b-it-qat-4bit | MLX model for Dictation AI Cleanup |
 
-All three sources (speak.sh, Quoth.swift, install.command) must agree on defaults.
+All sources (speak.sh, Quoth.swift, install-local.sh, tts_server.py,
+stt_server.py, stt_clean.py) must agree on defaults.
 
 ### Voice -> lang_code derivation
 
@@ -356,6 +417,8 @@ This is passed via `${LOCAL_VOICE:0:1}` in bash.
 | `~/.config/quoth/config` | Config file (shared between Swift and bash) |
 | `~/.local/bin/speak.sh` | Installed speak script |
 | `~/.local/bin/tts_server.py` | Installed daemon |
+| `~/.local/bin/stt_server.py` | Installed dictation daemon |
+| `~/.local/bin/stt_clean.py` | Installed dictation cleanup / guard |
 | `~/.local/bin/install-local.sh` | Installed local TTS installer |
 | `~/.local/bin/quoth-audio` | Compiled CoreAudio CLI (mute check/unmute) |
 | `~/.local/bin/uninstall.command` | Installed uninstaller |
@@ -397,16 +460,15 @@ Interrupt tests use `_run_interrupt_test` which:
 ### What tests verify
 
 - Config priority (env > file > default)
-- Backend routing (auto/elevenlabs/local)
-- Fallback chains (429, network failure, with/without local installed)
+- Local-only TTS routing (no backend selector; missing local TTS offers install)
 - Signal handling (cleanup kills children, removes correct files, preserves other instances' PID files)
 - Pipeline ordering (gen/play overlap, wait before next play)
 - Sentence splitting (offsets, edge cases, fallback)
-- Per-sentence billing (each sentence = one API call, interrupt saves credits)
 - isSpeakingFlag state machine invariants (all writes locked, generation-guarded)
 - Swift structure (methods exist, wiring correct)
 - File lifecycle (temp files cleaned, STATUS_FILE persists)
 - Daemon robustness (flock, socket cleanup, cancellation, memory management)
+- Dictation: deterministic filler cleanup, LLM faithfulness guard fallback, STT socket session, pasteboard snapshot/read-receipt/restore
 
 
 ## Performance
@@ -427,9 +489,11 @@ speak.sh runs on every hotkey press. Each `fork+exec` costs 5-50ms. Rules:
 1. **json_encode is pure bash.** No python3 fork per sentence.
 2. **tts_daemon_request uses python socket.** One fork per daemon request
    (`nc -U` is broken on macOS -- silently drops responses from Unix sockets).
+   Dictation's `stt_server.py` uses the same python-socket approach for its
+   bidirectional session.
 3. **wav_duration uses pure bash arithmetic.** `stat -f%z` for file size,
    then shell arithmetic for 24kHz mono 16-bit WAV: `(bytes - 44) * 1000 / 48000`.
-   Falls back to afinfo for non-WAV (ElevenLabs MP3/OGG).
+   Falls back to afinfo for non-WAV files.
 4. **Fractional epoch is cached once.** `perl -MTime::HiRes` runs once at startup.
    Subsequent calls use `_BASE_EPOCH + (SECONDS - _BASE_SECONDS)` with pure bash
    arithmetic (no fork per sentence).
@@ -449,7 +513,7 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
 
 ## Rules for changes
 
-1. **Default values must match** across speak.sh, Quoth.swift, install.command, and tts_server.py.
+1. **Default values must match** across speak.sh, Quoth.swift, install-local.sh, tts_server.py, stt_server.py, and stt_clean.py.
 
 2. **Traps must be separate.** Never use `trap handler EXIT INT TERM`. Always:
    ```bash
@@ -465,7 +529,7 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
    ```
 
 3. **Background + wait for interruptibility.** Any long-running subprocess
-   (curl, python, mlx_audio) must run with `&` then `wait $PID` so SIGTERM
+   (python, mlx_audio) must run with `&` then `wait $PID` so SIGTERM
    can interrupt the wait.
 
 4. **PID file ownership checks.** Always check `cat "$PID_FILE" == "$$"` before
@@ -487,15 +551,14 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
    misaki's EspeakFallback. Always install `phonemizer-fork`.
 
 10. **iconv before TTS.** Text must pass through `iconv -f UTF-8 -t UTF-8//IGNORE`
-    before being sent to any TTS backend. PDF text often contains unpaired surrogates.
+    before being sent to Kokoro. PDF text often contains unpaired surrogates.
 
 11. **pySBD for sentence splitting.** The venv installs `pysbd` for high-quality
     sentence boundary detection. The regex fallback must not split on colons or
     semicolons and must protect common abbreviations (`Mr.`, `Dr.`, etc.).
 
 12. **Numeric config values are validated.** `_validate_num` rejects non-numeric
-    SPEED, STABILITY, etc. and falls back to defaults. `USE_SPEAKER_BOOST` must
-    be exactly `true` or `false`.
+    LOCAL_SPEED, SENTENCE_PAUSE, etc. and falls back to defaults.
 
 13. **Use `xcrun swiftc`, not bare `swiftc`.** `xcrun` resolves the compiler
     through Xcode's toolchain, ensuring the correct SDK is used even when the
@@ -517,8 +580,9 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     the EXIT trap.
 
 17. **Re-install preserves user config.** When `~/.config/quoth/config` already
-    exists, the installer updates only `TTS_BACKEND` and `TTS_BACKENDS_INSTALLED`.
-    All other fields (voice, speed, stability, etc.) are preserved.
+    exists, the installer leaves existing settings (voice, speed, cleanup,
+    dictation model, etc.) untouched and only fills in missing defaults.
+    There are no backend fields to update.
 
 18. **Config is written before the app launches.** The config write block must
     appear before `open "$APP_BUNDLE"` to avoid a first-run race where the Swift
@@ -587,12 +651,12 @@ Color-coded output: green (<10ms), yellow (10-100ms), red (>100ms).
     Phase C: scientific symbols, units, Greek letters, Roman numerals. Phase D:
     final cleanup. Dependencies: ftfy and pylatexenc (installed in venv).
 
-26. **API key is validated on entry.** Both `install.command` and
-    `QuothSettings.swift` validate the API key by calling
-    `GET /v1/user/subscription` with the `xi-api-key` header. 200 means valid,
-    401 means invalid key, 403 means missing permissions, 000/timeout means
-    network error. The dialog loops (retry) until the key validates or the
-    user presses Skip/Cancel.
+26. **Dictation paste is promise + read receipt.** Snapshot the pasteboard,
+    offer the transcript as a pasteboard promise, re-activate the target app
+    and synthesize `⌘V`; restore the snapshot once the read receipt arrives.
+    If unread, leave the transcript on the clipboard and say so in the panel.
+    Never paste newlines into terminals. The STT socket session is the only
+    reverse-communication path allowed; TTS stays one-way.
 
 27. **Cmd+V paste requires .regular activation policy.** Menu bar apps use
     `.accessory` activation policy, which means no Edit menu and no Cmd+V.

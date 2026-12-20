@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Quoth - Text-to-Speech for macOS</title>
-  <meta name="description" content="Select text in any app, press Option+Shift+/, hear it read aloud. A macOS menu bar app with ElevenLabs cloud and local Kokoro TTS.">
-  <meta name="keywords" content="text to speech, macOS, TTS, ElevenLabs, Kokoro, mlx-audio, menu bar app, read aloud, accessibility, speak selected text, offline TTS, Apple Silicon">
+  <title>Quoth - Local Text-to-Speech and Dictation for macOS</title>
+  <meta name="description" content="Select text in any app, press Option+Shift+/, hear it read aloud. A local-only macOS menu bar app: Kokoro text-to-speech and Parakeet/Whisper dictation, entirely on your Mac.">
+  <meta name="keywords" content="text to speech, dictation, speech to text, macOS, TTS, STT, Kokoro, Parakeet, Whisper, mlx-audio, menu bar app, read aloud, accessibility, speak selected text, offline TTS, local transcription, Apple Silicon">
   <meta name="author" content="Stefano Martiniani">
 
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%232678F5'/%3E%3Cg transform='translate(64,64)' stroke='white' stroke-width='5' stroke-linecap='round' fill='none'%3E%3Cline x1='0' y1='-18' x2='0' y2='18'/%3E%3Cline x1='-12' y1='-12' x2='-12' y2='12'/%3E%3Cline x1='12' y1='-12' x2='12' y2='12'/%3E%3Cline x1='-24' y1='-24' x2='-24' y2='24'/%3E%3Cline x1='24' y1='-24' x2='24' y2='24'/%3E%3Cline x1='-36' y1='-10' x2='-36' y2='10'/%3E%3Cline x1='36' y1='-10' x2='36' y2='10'/%3E%3C/g%3E%3C/svg%3E">
 
   <!-- Open Graph -->
-  <meta property="og:title" content="Quoth - Text-to-Speech for macOS">
-  <meta property="og:description" content="Select text in any app, press Option+Shift+/, hear it read aloud. Cloud or local TTS for macOS.">
+  <meta property="og:title" content="Quoth - Local Text-to-Speech and Dictation for macOS">
+  <meta property="og:description" content="Select text in any app, press Option+Shift+/, hear it read aloud. Local TTS and dictation for macOS.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://doughring.github.io/quoth/">
   <meta property="og:image" content="https://doughring.github.io/quoth/social-card.png">
@@ -21,8 +21,8 @@
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Quoth - Text-to-Speech for macOS">
-  <meta name="twitter:description" content="Select text in any app, press Option+Shift+/, hear it read aloud. Cloud or local TTS for macOS.">
+  <meta name="twitter:title" content="Quoth - Local Text-to-Speech and Dictation for macOS">
+  <meta name="twitter:description" content="Select text in any app, press Option+Shift+/, hear it read aloud. Local TTS and dictation for macOS.">
   <meta name="twitter:image" content="https://doughring.github.io/quoth/social-card.png">
 
   <style>
@@ -193,14 +193,14 @@
       <h1>Quoth</h1>
       <p class="tagline">
         Select text in any app, press <span class="hotkey">&#x2325;&#x21E7;/</span>, hear it read aloud.<br>
-        Cloud TTS via <a href="https://elevenlabs.io">ElevenLabs</a>, or local TTS via <a href="https://github.com/Blaizzy/mlx-audio">Kokoro</a>.<br>
+        Local TTS via <a href="https://github.com/Blaizzy/mlx-audio">Kokoro</a> + local dictation via Parakeet/Whisper.<br>
         Runs in your menu bar.
       </p>
       <div class="buttons">
         <a href="https://github.com/DoughRing/quoth/releases/latest/download/quoth.dmg" class="cta" id="dl">Download</a>
         <a href="https://github.com/DoughRing/quoth" class="secondary">View on GitHub</a>
       </div>
-      <p class="prereq">Requires macOS 13+. ElevenLabs needs an API key. Local TTS needs Apple Silicon.</p>
+      <p class="prereq">Requires macOS 13+ and Apple Silicon. Free and entirely local — no account needed.</p>
     </div>
   </section>
 
@@ -221,7 +221,7 @@
         <path d="M16 4v24M10 8v16M22 8v16M4 12v8M28 12v8" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round"/>
       </svg>
       <h3>Pick a voice</h3>
-      <p>ElevenLabs voices or 12 Kokoro voices built in. Paste any ElevenLabs voice ID for more.</p>
+      <p>12 Kokoro voices built in, plus a Voice Mixer to blend any of them into your own voice.</p>
     </div>
     <div class="feature">
       <svg class="feature-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -233,7 +233,7 @@
         <circle cx="26" cy="17" r="3" fill="#1d1d1f"/>
       </svg>
       <h3>Tune it</h3>
-      <p>Speed, stability, similarity, style, all adjustable from the menu bar. Changes apply instantly.</p>
+      <p>Speed, sentence pause, and voice mix, all adjustable from the menu bar. Changes apply instantly.</p>
     </div>
     <div class="feature">
       <svg class="feature-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -249,24 +249,24 @@
         <path d="M10 16h4l2-5 4 10 2-5h4" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
       </svg>
       <h3>Works offline</h3>
-      <p>Local TTS via Kokoro runs entirely on your Mac. No internet, no credits, no limits. Apple Silicon only.</p>
+      <p>Local TTS via Kokoro runs entirely on your Mac. No internet, no accounts, no limits. Apple Silicon only.</p>
     </div>
     <div class="feature">
       <svg class="feature-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M8 10h6v12H8zM18 10h6v12h-6z" stroke="#1d1d1f" stroke-width="1.5" stroke-linejoin="round"/>
-        <path d="M14 16h4" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round"/>
+        <rect x="12" y="4" width="8" height="14" rx="4" stroke="#1d1d1f" stroke-width="1.5"/>
+        <path d="M8 15a8 8 0 0016 0M16 23v5M11 28h10" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <h3>Choose your engine</h3>
-      <p>ElevenLabs for cloud quality, Kokoro for offline freedom. Install both and switch from the menu bar.</p>
+      <h3>Dictation, locally</h3>
+      <p>Hold Option+Shift+' to talk, release to stop. Words appear live in an editable panel — paste into the app you were in, or copy. Parakeet and Whisper models, on demand.</p>
     </div>
     <div class="feature">
       <svg class="feature-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect x="8" y="14" width="16" height="12" rx="2" stroke="#1d1d1f" stroke-width="1.5"/>
-        <path d="M11 14v-4a5 5 0 0110 0v4" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round"/>
-        <circle cx="16" cy="20" r="1.5" fill="#1d1d1f"/>
+        <path d="M10 6l1.5 4L15.5 11.5 11.5 13 10 17 8.5 13 4.5 11.5 8.5 10z" stroke="#1d1d1f" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M22 14l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z" stroke="#1d1d1f" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M17 4v4M15 6h4" stroke="#1d1d1f" stroke-width="1.5" stroke-linecap="round"/>
       </svg>
-      <h3>Key stays in Keychain</h3>
-      <p>Your ElevenLabs API key goes straight into the macOS Keychain. It's never written to a file.</p>
+      <h3>Clean up your words</h3>
+      <p>Deterministic filler removal is on by default. Optional local-LLM cleanup fixes punctuation and casing — with a faithfulness guard that falls back if meaning changes.</p>
     </div>
     <div class="feature">
       <svg class="feature-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -280,8 +280,7 @@
   <footer>
     Created by <a href="https://github.com/smcantab">Stefano Martiniani</a> ·
     <a href="https://github.com/DoughRing/quoth">GitHub</a> ·
-    <a href="https://elevenlabs.io/pricing">ElevenLabs pricing</a> ·
-    macOS 13+
+    macOS 13+ · Apple Silicon
   </footer>
   <script>
     // Resolve versioned download URL on page load; fall back to quoth.dmg href.

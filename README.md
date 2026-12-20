@@ -6,13 +6,14 @@
 
 <p align="center">
   Select text in any app, press <kbd>⌥</kbd><kbd>⇧</kbd><kbd>/</kbd>, hear it read aloud.<br>
-  Cloud TTS via <a href="https://elevenlabs.io">ElevenLabs</a>, or local TTS via <a href="https://github.com/Blaizzy/mlx-audio">Kokoro</a> (Apple Silicon).<br>
+  Local TTS via <a href="https://github.com/Blaizzy/mlx-audio">Kokoro</a> + local dictation via Parakeet/Whisper (Apple Silicon).<br>
   Runs in your menu bar.
 </p>
 
 <p align="center">
   <a href="https://unlicense.org"><img src="https://img.shields.io/badge/license-Unlicense-green" alt="License: Unlicense"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2013%2B-lightgrey" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-M1%2B-lightgrey" alt="Apple Silicon">
 </p>
 
 ---
@@ -20,8 +21,8 @@
 ## Requirements
 
 - macOS Ventura (13) or later
-- **Cloud TTS:** a free [ElevenLabs account](https://elevenlabs.io) and API key
-- **Local TTS:** Apple Silicon (M1 or later) — Python is downloaded automatically if needed
+- **Apple Silicon** (M1 or later) — Python is downloaded automatically if needed
+- Entirely local — no accounts, no sign-up, nothing leaves your Mac
 
 ## Installation
 
@@ -29,11 +30,9 @@
 2. Open it and **drag Quoth to Applications**.
 3. The first time, **right-click Quoth → Open** and click **Open** (it's self-signed rather than App-Store signed, so macOS asks once).
 4. The **waveform icon** appears in your menu bar. On first launch macOS asks for **Accessibility** permission — click **Allow** so the `⌥⇧/` hotkey works.
-5. Click the icon → paste your ElevenLabs **API Key** for cloud TTS, or open the **Backend** submenu and switch to **Local** to set up free offline TTS.
+5. Click the icon → **Install Local TTS…** to set up local TTS (and dictation) the first time. You only see this item if the local TTS environment is missing.
 
-The download is tiny because local TTS and AI cleanup are **opt-in** — the first time you enable each, the app downloads only what it needs: the **Kokoro** voice model (~350 MB) for local TTS, and a local **LLM** (~2.8 GB) only if you turn on **AI Cleanup**. Cloud (ElevenLabs) needs no download.
-
-> **Getting your API key:** sign in at [elevenlabs.io](https://elevenlabs.io) → click your profile icon → **Profile + API Key** → create or copy a key. The key needs the **Text-to-Speech** and **User Read** permissions enabled (User Read lets the menu bar show your remaining credits).
+The download is tiny because local TTS and dictation are **opt-in** — the first time you use each, the app downloads only what it needs: the **Kokoro** voice model (~350 MB) for local TTS, dictation **STT** models on demand (Parakeet or Whisper) when you first record, and a local **LLM** (~7.5 GB) only if you turn on **Dictation AI Cleanup**.
 
 > **Local TTS note:** Apple Silicon only. If no Python 3.10–3.12 is found, a standalone Python is downloaded automatically.
 
@@ -48,28 +47,17 @@ Once installed, the **waveform icon** appears in your menu bar. On first launch 
 - **Select any text** in any app → press `⌥⇧/` → audio plays
 - **Press `⌥⇧/` again** while audio is playing → stops immediately
 - **Press `⌥Space`** while audio is playing → pause; press again → resume (no need to reselect the text)
+- **Hold `⌥⇧'`** → talk, release → stop; the dictation panel opens (or click the menu bar icon → **Dictate…**)
 
 The waveform icon pulses while audio is being generated and played, and switches to a **pause** glyph while paused, so you always know its state. Open the menu bar dropdown to see an approximate **progress percentage** for the current reading. (`⌥Space` only intercepts the key while audio is playing or paused, so it still types a non-breaking space at all other times.)
 
 Text copied from PDFs, LaTeX documents, and Markdown files is automatically cleaned up before reading -- math equations, SI units, Greek letters, citations, and formatting artifacts are converted to natural spoken language.
 
-Your API key is stored in your macOS Keychain — never written to a file.
+Nothing leaves your Mac: no accounts, no stored credentials, no network calls.
 
 ## Settings
 
-Click the **waveform icon** in the menu bar. The menu adapts to your setup — you only see settings that apply. Use the **Backend** submenu to switch between **Auto** (cloud + local fallback), **ElevenLabs** (cloud only), and **Local** (offline only).
-
-### ElevenLabs settings
-
-| Setting | Options |
-|---------|---------|
-| **Voice** | Popular presets, plus any number of named custom voices (a name + voice ID each) |
-| **Model** | v3 · Flash v2.5 · Turbo v2.5 · Multilingual v2 |
-| **Speed** | 0.7× to 1.2× |
-| **Stability** | 0.0 (expressive) to 1.0 (steady) — controls pitch and pacing variation |
-| **Similarity** | 0.0 (low) to 1.0 (high) — how closely output matches the original voice |
-| **Style** | 0.0 (none) to 1.0 (max) — amplifies the voice's characteristic delivery; adds latency |
-| **Speaker Boost** | On / Off — subtle enhancement to voice similarity |
+Click the **waveform icon** in the menu bar. The menu adapts to your setup — you only see settings that apply. Quoth is local-only, so there is no Backend submenu: if local TTS isn't installed yet, the menu shows **Install Local TTS…**.
 
 ### Local (Kokoro) settings
 
@@ -86,31 +74,29 @@ Click the **waveform icon** in the menu bar. The menu adapts to your setup — y
 
 Settings take effect immediately — no restart needed.
 
-### AI cleanup (local LLM)
+### Dictation settings
 
 | Setting | Options |
 |---------|---------|
-| **AI Cleanup** | On/off. When on, a local LLM rewrites the text *after* normalization so it reads more naturally aloud — expanding leftover symbols, math, and units, and dropping citation markers — without summarizing or changing meaning. Shown only when local TTS is installed (it shares the same Python venv). |
+| **Dictation → Model** | **Parakeet TDT 0.6B v3** (default, quality-first) · **Parakeet v2** (English) · **Whisper large-v3** · **Whisper large-v3-turbo** (multilingual). Models download on demand the first time they are used. |
+| **Dictation AI Cleanup** | On/off (default off). When on, a local LLM does a post-pass on the transcript: removes fillers and self-corrections, fixes punctuation and casing, and preserves meaning, numbers, and names (with support for a vocabulary list). A faithfulness guard falls back to the deterministic/raw transcript if the model changes content. |
+| **Deterministic cleanup** | On by default (`STT_CLEANUP`). Removes fillers (um, uh), stutters, false starts, and repeated words before any LLM pass. |
 
-By default this runs **on-device** via MLX using `gemma-3-4b-it-qat-4bit` (downloaded the first time you turn on AI Cleanup, ~2.8 GB; sub-2s per request on Apple Silicon once warm). It is **off by default**, and if the model errors or returns something implausible, Quoth falls back to the normalized text so audio always plays.
+**Dictation AI Cleanup** is the only LLM cleanup pass (TTS has no rewrite pass). The default dictation cleanup model is `mlx-community/gemma-3-12b-it-qat-4bit` (`STT_CLEANUP_MODEL`), downloaded (~7.5 GB) the first time you turn it on; it runs on-device via MLX using `mlx-lm` in the shared Python venv, with a prompt tuned to resolve self-corrections ("send it to Alex, sorry, Jordan" → "Send it to Jordan.") and always capitalize sentence starts. It scored 10/10 on Quoth's dictation cleanup benchmark; `Gemma-4-E4B-it-qat-4bit` is a faster alternative.
 
-To offload to an [Ollama](https://ollama.com) server instead (e.g. a workstation on your LAN), set `LLM_BACKEND="ollama"` and `OLLAMA_HOST` (see [Environment variables](#environment-variables)).
+## Dictation
 
-### ElevenLabs voices
+Quoth also does speech-to-text, entirely on your Mac.
 
-| Name | Style |
-|------|-------|
-| Lily | British, raspy |
-| Alice | British, confident |
-| Rachel | Calm |
-| Adam | Deep |
-| Domi | Strong |
-| Josh | Young, deep |
-| Sam | Raspy |
+- **Open the dictation panel** from the menu bar icon → **Dictate…**, or **hold `⌥⇧'`** to talk and release to stop.
+- The panel is a **non-activating editable text box**: words appear live as you speak — confirmed text solid, tentative words dimmed — and you can edit the transcript before sending it. Live text is provisional until the final pass replaces it.
+- **Buttons:** **Paste (⏎)** pastes into the app you were in before opening the panel, **Copy (⌥⏎)** copies the transcript, **Clear** empties it, **Record/Stop** starts and stops recording, and **Esc** discards the transcript and closes the panel.
+- **Paste safety:** Paste uses a pasteboard promise plus a read receipt and restores your previous clipboard after the target app reads it. If the target app never reads it, the transcript stays on the clipboard and the panel tells you so.
+- **Cleanup:** deterministic filler removal (um/uh, stutters, false starts, repeated words) is on by default. Optional **Dictation AI Cleanup** runs a local LLM post-pass with a faithfulness guard that falls back to the deterministic/raw transcript if the model changes content.
+- **Models:** transcription uses mlx-audio STT models — Parakeet TDT 0.6B v3 is the default (quality-first), with Whisper large-v3 / large-v3-turbo (multilingual) and Parakeet v2 (English) selectable in the **Dictation → Model** menu. Models download on demand.
+- **Permissions:** Dictation needs **Microphone** permission in addition to Accessibility. It does not work in secure-input fields (such as password prompts or terminals with secure keyboard entry).
 
-You can also add any voice from the [ElevenLabs Voice Library](https://elevenlabs.io/voice-library) via **Voice → Add Custom Voice…** — give it a name and paste its voice ID. Added voices are saved and appear in the **Voice** menu alongside the presets; remove them under **Voice → Remove Custom Voice**.
-
-### Kokoro voices
+## Kokoro voices
 
 | Name | Style |
 |------|-------|
@@ -132,16 +118,16 @@ Open **Voice → Voice Mixer…** to blend any of these: each voice gets a 0–1
 ## Uninstall
 
 1. Quit Quoth (menu bar icon → **Quit**), then drag **Quoth.app** from your Applications folder to the Trash.
-2. To also remove its helper scripts, settings, the local Python environment, the stored API key, and the Accessibility grant, paste this into Terminal:
+2. To also remove its helper scripts, settings, the local Python environment, and the Accessibility/Microphone grants, paste this into Terminal:
 
    ```bash
-   rm -rf ~/.local/bin/{speak.sh,normalize.py,tts_server.py,llm_clean.py,llm_server.py,install-local.sh,quoth-audio,.bundle-version} \
+   rm -rf ~/.local/bin/{speak.sh,normalize.py,tts_server.py,stt_server.py,stt_clean.py,install-local.sh,quoth-audio,.bundle-version} \
           ~/.config/quoth ~/.local/share/quoth
-   security delete-generic-password -a quoth -s quoth-api-key 2>/dev/null
    tccutil reset Accessibility com.quoth.app
+   tccutil reset Microphone com.quoth.app
    ```
 
-> The Kokoro and AI-cleanup models live in the shared Hugging Face cache (`~/.cache/huggingface`) and are left in place — delete them there if nothing else uses them.
+> The Kokoro, dictation, and dictation-cleanup models live in the shared Hugging Face cache (`~/.cache/huggingface`) and are left in place — delete them there if nothing else uses them.
 >
 > If you built from source, the repo's **`uninstall.command`** does all of the above for you.
 
@@ -151,23 +137,23 @@ Open **Voice → Voice Mixer…** to blend any of these: each voice gets a 0–1
 |---------|-----|
 | `⌥⇧/` does nothing | Grant Accessibility permission when prompted, or check System Settings → Privacy & Security → Accessibility |
 | Waveform icon not in menu bar | Open **Quoth** from your Applications folder (or Launchpad). If it still doesn't appear, re-download the DMG and replace the app |
-| HTTP 401 | API key is wrong or expired — click the menu bar icon → **API Key…** and paste a new one |
-| HTTP 429 | Monthly character quota exceeded — if both backends are installed, the app automatically falls back to local TTS. On Apple Silicon with ElevenLabs only, it will offer to install local TTS as a free alternative |
-| Local TTS won't start | The first time you switch to **Local**, Quoth sets up a Python environment automatically (downloading a standalone Python if none is found). If it fails, check `~/.local/share/quoth/tts.log` |
+| Local TTS won't start | Install it from the menu bar icon → **Install Local TTS…**. Quoth sets up a Python environment automatically (downloading a standalone Python if none is found). If it fails, check `~/.local/share/quoth/tts.log` |
 | Local TTS is slow | Check `~/.local/share/quoth/tts.log` for errors. The TTS daemon keeps the model loaded and warmed up in memory so requests are near-instant |
+| Dictation hotkey or microphone does nothing | Grant Microphone permission when prompted, or check System Settings → Privacy & Security → Microphone → enable **Quoth**. Dictation also relies on Accessibility, already used for the hotkeys |
+| Dictation doesn't work in a field | Quoth cannot record or paste into secure-input fields (password prompts, some terminals with secure keyboard entry). Use **Copy (⌥⏎)** from the panel instead |
+| Local dictation won't start | The STT model downloads on demand the first time you record (needs an internet connection once). If it still fails, re-run **Install Local TTS…** and check the logs in `~/.local/share/quoth/` |
+| Dictation pasted nothing | If the target app never read the pasteboard, Quoth leaves the transcript on the clipboard and says so in the panel — press `⌘V` to paste it yourself |
 | Audio playback issues | Set `QUOTH_NO_QUEUE_PLAYER=1` to fall back to afplay (slower but simpler) |
 
 ## Cost
 
-**ElevenLabs:** the free tier includes a monthly character allowance — usually sufficient for casual read-aloud use. Paid plans start at $5/month. See [elevenlabs.io/pricing](https://elevenlabs.io/pricing).
-
-**Local (Kokoro):** completely free. Runs on your Mac with no API calls or credits. Requires Apple Silicon and a one-time ~350 MB model download.
+**Free.** Quoth runs entirely on your Mac with no network calls, accounts, or usage limits. Requires Apple Silicon and one-time model downloads: ~350 MB for Kokoro, STT models on demand for dictation, and ~7.5 GB only if you turn on Dictation AI Cleanup.
 
 ## License
 
 [Unlicense](LICENSE) — public domain.
 
-Quoth is a fork of [**Speak11**](https://github.com/smcantab/speak11) by [Stefano Martiniani](https://github.com/smcantab), extended with an optional local-LLM cleanup pass, a Kokoro TTS crash fix, stable code signing, and DMG distribution.
+Quoth is a fork of [**Speak11**](https://github.com/smcantab/speak11) by [Stefano Martiniani](https://github.com/smcantab), extended with local-only TTS and dictation, an optional local-LLM dictation cleanup pass, a Kokoro TTS crash fix, stable code signing, and DMG distribution.
 
 ---
 
@@ -179,20 +165,14 @@ Quoth is a fork of [**Speak11**](https://github.com/smcantab/speak11) by [Stefan
 Settings are saved to `~/.config/quoth/config`. You can edit this file directly:
 
 ```bash
-TTS_BACKEND="auto"
-TTS_BACKENDS_INSTALLED="both"
-VOICE_ID="pFZP5JQG7iQjIQuC4Bku"
-MODEL_ID="eleven_flash_v2_5"
-STABILITY="0.50"
-SIMILARITY_BOOST="0.75"
-STYLE="0.00"
-USE_SPEAKER_BOOST="true"
-SPEED="1.00"
 LOCAL_VOICE="bf_lily"
 LOCAL_SPEED="1.00"
 SENTENCE_PAUSE="400"
-LLM_CLEANUP="off"
-LLM_BACKEND="local"
+STT_MODEL="parakeet-v3"
+STT_LANGUAGE="en"
+STT_CLEANUP="on"
+STT_AI_CLEANUP="off"
+STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"
 ```
 
 ### Environment variables
@@ -200,24 +180,15 @@ LLM_BACKEND="local"
 Environment variables take highest priority and override both the config file and the settings app:
 
 ```bash
-export ELEVENLABS_API_KEY="your-api-key"       # overrides Keychain
-export ELEVENLABS_VOICE_ID="your-voice-id"
-export ELEVENLABS_MODEL_ID="eleven_multilingual_v2"
-export TTS_BACKEND="local"                     # "auto" (default), "elevenlabs", or "local"
-export SPEED="1.10"                            # ElevenLabs speed (0.7 to 1.2)
-export STABILITY="0.50"                        # 0.0 (expressive) to 1.0 (steady)
-export SIMILARITY_BOOST="0.75"                 # 0.0 to 1.0
-export STYLE="0.00"                            # 0.0 to 1.0 (adds latency)
-export USE_SPEAKER_BOOST="true"                # "true" or "false"
 export LOCAL_VOICE="am_adam"                   # Kokoro voice ID
 export LOCAL_SPEED="1.25"                      # 0.5 to 2.0
 export SENTENCE_PAUSE="400"                    # inter-sentence pause (ms at 1× speed, default 400)
-export QUOTH_IDLE_TIMEOUT="600"              # daemon idle shutdown (seconds, default 300)
-export LLM_CLEANUP="on"                        # AI cleanup pass: "on" or "off" (default off)
-export LLM_BACKEND="local"                     # "local" (on-device MLX) or "ollama"
-export LLM_MODEL="mlx-community/gemma-3-4b-it-qat-4bit"   # MLX model id (local backend)
-export OLLAMA_HOST="http://workstation.local:11434"      # ollama endpoint (ollama backend)
-export OLLAMA_MODEL="gemma3:4b"                # ollama model tag (ollama backend)
+export QUOTH_IDLE_TIMEOUT="600"                # daemon idle shutdown (seconds, default 300)
+export STT_MODEL="parakeet-v3"                 # "parakeet-v3" (default), "parakeet-v2", "whisper-large-v3", "whisper-large-v3-turbo"
+export STT_LANGUAGE="en"                       # dictation language hint (default "en")
+export STT_CLEANUP="on"                        # deterministic filler removal: "on" or "off" (default on)
+export STT_AI_CLEANUP="off"                    # dictation LLM post-pass: "on" or "off" (default off)
+export STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"   # MLX model for Dictation AI Cleanup
 ```
 
 Debug variables (not needed for normal use):
@@ -225,20 +196,9 @@ Debug variables (not needed for normal use):
 ```bash
 export QUOTH_TRACE=1                         # print timing trace to stderr
 export QUOTH_NO_QUEUE_PLAYER=1               # fall back to afplay (one process per sentence)
+export QUOTH_PREFETCH_STT_CLEANUP=1          # pre-fetch the ~7.5 GB Dictation AI Cleanup model during Install Local TTS
 export VENV_PYTHON="/path/to/python3"          # override the default venv Python
 ```
-
-### Voice IDs
-
-| Name | ID |
-|------|----|
-| Lily | `pFZP5JQG7iQjIQuC4Bku` |
-| Alice | `Xb7hH8MSUJpSbSDYk0k2` |
-| Rachel | `21m00Tcm4TlvDq8ikWAM` |
-| Adam | `pNInz6obpgDQGcFmaJgB` |
-| Domi | `AZnzlk1XvdvUeBnXmlld` |
-| Josh | `TxGEqnHWrfWFTfGW9XjX` |
-| Sam | `yoZ06aMxZJJ28mfd3POQ` |
 
 ### Accessibility permission
 
@@ -247,6 +207,14 @@ The global hotkey requires Accessibility access. The app prompts for this on fir
 **System Settings → Privacy & Security → Accessibility** → enable **Quoth**
 
 The hotkey activates automatically once access is granted.
+
+### Microphone permission
+
+Dictation requires Microphone access (in addition to Accessibility). The app prompts for this the first time you record. To grant it manually:
+
+**System Settings → Privacy & Security → Microphone** → enable **Quoth**
+
+Dictation does not work in secure-input fields, and if a field won't accept the synthesized paste, use **Copy (⌥⏎)** in the dictation panel.
 
 ### Electron apps (Beeper, Slack, VS Code, etc.)
 
@@ -258,20 +226,14 @@ The settings app simulates `⌘C` via CGEvent to copy the current selection befo
 
 Local TTS uses a persistent daemon (`tts_server.py`) that keeps the Kokoro model loaded in memory. When the menu bar app is running, it manages the daemon directly -- the daemon stays alive as long as the app is open. If you run `speak.sh` from the terminal without the app, the daemon starts on first request and shuts down after 5 minutes of inactivity.
 
-Logs are written to `~/.local/share/quoth/tts.log` (and `llm.log` when AI Cleanup is on).
+Logs are written to `~/.local/share/quoth/tts.log`.
+
+### Dictation daemon
+
+Dictation uses its own persistent daemon (`stt_server.py`) over a Unix socket. Unlike the one-way TTS pipeline, the app and daemon hold a bidirectional session — start → audio chunks → partial events → stop → final — so live partials can stream into the panel while you speak and a final batch pass replaces the provisional text. A companion script, `stt_clean.py`, handles deterministic filler cleanup and the dictation prompt/faithfulness guard for Dictation AI Cleanup.
 
 ### Updating
 
 [Download the latest DMG](../../releases/latest/download/quoth.dmg) and drag the new **Quoth.app** into Applications, replacing the old one. On the next launch the app redeploys its bundled helper scripts automatically (it tracks the bundle version), so the scripts in `~/.local/bin` stay in sync.
-
-To change your API key, click the menu bar icon → **API Key…**. Or set it directly via Keychain:
-
-```bash
-security add-generic-password \
-  -a "quoth" \
-  -s "quoth-api-key" \
-  -w "your-new-key" \
-  -U
-```
 
 </details>

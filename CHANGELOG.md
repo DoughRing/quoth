@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### New features
+
+- **Dictation (speech-to-text)** — local, on-device dictation alongside read-aloud.
+  - Open the dictation panel from the menu bar icon (**Dictate…**) or **hold `⌥⇧'`** to talk and release to stop. Read-aloud stays on `⌥⇧/` and pause on `⌥Space`.
+  - **Non-activating editable panel:** words appear live as you speak (confirmed text solid, tentative words dimmed), and you can edit before sending. Buttons: **Paste (⏎)** pastes into the app you were in, **Copy (⌥⏎)**, **Clear**, **Record/Stop**; **Esc** discards. Live text is provisional until the final pass replaces it.
+  - **Paste safety:** Paste uses a pasteboard promise plus a read receipt and restores the previous clipboard after the target app reads it; if the transcript goes unread it stays on the clipboard and the panel says so.
+  - **Cleanup:** deterministic filler removal (um/uh, stutters, false starts, repeated words) is on by default. Optional **Dictation AI Cleanup** runs a local LLM post-pass — removes fillers and self-corrections, fixes punctuation/casing, preserves meaning/numbers/names, and supports a vocabulary list — with a faithfulness guard that falls back to the deterministic/raw transcript if the model changes content. Default cleanup model: `mlx-community/gemma-3-12b-it-qat-4bit` (the December 2026 cleanup benchmark winner, 10/10 with the tuned prompt; see `tests/cleanup_bench_report.md`). **Dictation AI Cleanup** is the only LLM cleanup pass in the app.
+  - **Local-only transcription** via mlx-audio STT models: **Parakeet TDT 0.6B v3** is the default (quality-first), with **Whisper large-v3 / large-v3-turbo** (multilingual) and **Parakeet v2** (English) selectable in the **Dictation → Model** menu. Models download on demand.
+  - **New permission:** Microphone, in addition to Accessibility (which already covers the hotkey and the synthesized `⌘V` paste). Dictation does not work in secure-input fields.
+  - **New helper scripts:** `stt_server.py` (persistent STT daemon over a Unix socket, bidirectional session — start → audio chunks → partial events → stop → final — with live partials plus a final batch pass; a deliberate exception to the old "no reverse communication" architecture rule) and `stt_clean.py` (deterministic filler cleanup, dictation prompt and faithfulness guard).
+
+### Removed
+
+- **ElevenLabs (local-only TTS)** — cloud TTS is removed entirely. Quoth is now local-only: Kokoro via mlx-audio on Apple Silicon (macOS 13+, no account, no stored credentials, no cloud, no backend selector). Removed the **Backend** submenu and `TTS_BACKEND` / `TTS_BACKENDS_INSTALLED`, all ElevenLabs settings (voice, model, speed, stability, similarity, style, speaker boost), API key entry and Keychain storage, the remaining-usage display, named custom voices (`custom_voices.json`), cloud pricing/credits and HTTP 401/429 fallback paths, and the `ELEVENLABS_*` environment variables. Local TTS is installed from the menu (**Install Local TTS…**) if missing.
+- **TTS AI cleanup pass** — the optional LLM rewrite pass for read-aloud is removed: the menu **AI Cleanup** toggle, the `LLM_CLEANUP` / `LLM_BACKEND` / `LLM_MODEL` / `OLLAMA_*` config keys and environment variables, the Ollama offload option, and `llm.log`. `llm_clean.py` and `llm_server.py` are no longer bundled or deployed. `mlx-lm` remains in the shared venv for dictation cleanup, which stays available via `stt_clean.py` / `stt_server.py` (**Dictation AI Cleanup**).
+
+### Configuration
+
+- New dictation config keys: `STT_MODEL="parakeet-v3"`, `STT_LANGUAGE="en"`, `STT_CLEANUP="on"`, `STT_AI_CLEANUP="off"`, `STT_CLEANUP_MODEL="mlx-community/gemma-3-12b-it-qat-4bit"`.
+- Removed config keys: `TTS_BACKEND`, `TTS_BACKENDS_INSTALLED`, `VOICE_ID`, `MODEL_ID`, `SPEED`, `STABILITY`, `SIMILARITY_BOOST`, `STYLE`, `USE_SPEAKER_BOOST`, `LLM_CLEANUP`, `LLM_BACKEND`, `LLM_MODEL`, `OLLAMA_HOST`, `OLLAMA_MODEL` (and the other TTS `LLM_*` tuning keys).
+
 ### Bug fixes
 
 - **Cold-start local TTS no longer runs Kokoro unpatched.** When the TTS daemon was unavailable, `speak.sh` fell back to `python -m mlx_audio.tts.generate`, which bypassed both of the daemon's Kokoro patches. On that path the iSTFTNet `SineGen` crash was live again (and because only a *first*-sentence failure raises a dialog, every later sentence was dropped in silence), and **Voice Mixer blend specs failed outright** — mlx-audio tried to load a voice file literally named `am_eric:0.6.safetensors`. The fallback now goes through a new `tts_server.py --oneshot` mode, so it applies exactly the same patches as the daemon.
@@ -11,6 +32,7 @@
 - **`mlx-audio` is pinned** to `0.4.4` in `install-local.sh`. The daemon monkeypatches mlx-audio internals (the `SineGen` length-mismatch crash fix and weighted voice blending); an unpinned `pip install mlx-audio` let a future release silently no-op them. An existing venv that has drifted off the pin is repinned on the next install.
 - **Patch failures are now fatal instead of a log line.** Both patches previously swallowed any exception and logged "skipped (non-fatal)", so a refactor upstream would silently reinstate the dropped-sentence bug. They now raise `PatchError`, a new `_verify_patches()` confirms the patched methods are actually ours (not just that a sentinel flag is set), and the daemon exits non-zero rather than serving audio that can lose sentences without telling anyone. The reason is written to `~/.local/share/quoth/tts_fatal` so the failure dialog names the actual cause and the fix. A version mismatch that still verifies cleanly warns in the log rather than blocking.
 - Test suite: added a `mlx-audio pin and patch strictness` section (22 checks, including a cross-file assert that the pin in `install-local.sh` matches `REQUIRED_MLX_AUDIO` in `tts_server.py`, and functional checks that a moved mlx-audio internal or a foreign override raises `PatchError`). Existing local-TTS mocks now fake `--oneshot` instead of `mlx_audio.tts.generate`.
+- `stt_server.py` and `stt_clean.py` are installed alongside the TTS helper scripts and included in the uninstall command; the uninstaller resets the Microphone grant as well as Accessibility. `llm_clean.py` and `llm_server.py` are no longer deployed or included in the DMG/uninstall list; `mlx-lm` is still installed for dictation cleanup.
 
 ## v1.2.0
 
